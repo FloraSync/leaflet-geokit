@@ -48,7 +48,7 @@ class DockerVerify(unittest.TestCase):
 
     def test_build_only_permissions(self):
         self.assertEqual(self.workflow['permissions'], {'contents': 'read'})
-        self.assertEqual(set(self.workflow['jobs']), {'verify'})
+        self.assertEqual(set(self.workflow['jobs']), {'policy', 'verify'})
         checkout, build = self.job['steps']
         self.assertRegex(checkout['uses'], r'^actions/checkout@[0-9a-f]{40}$')
         self.assertEqual(checkout['with']['persist-credentials'], 'false')

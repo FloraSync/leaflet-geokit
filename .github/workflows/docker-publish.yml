@@ -1,0 +1,149 @@
+name: Publish Docker tooling images
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: Existing stable Git release tag (vMAJOR.MINOR.PATCH)
+        required: true
+        type: string
+      candidate_sha:
+        description: Full lowercase release commit SHA (must be main and the tag target)
+        required: true
+        type: string
+      candidate_run_id:
+        description: Successful develop push Release Candidate run ID for that SHA
+        required: true
+        type: string
+      publish:
+        description: Request protected Docker Hub publication (unchecked = build and smoke only)
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: geokit-dockerhub-release
+  cancel-in-progress: false
+
+env:
+  VERSION_TAG: ${{ inputs.version_tag }}
+  CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+  CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+  WRITE_REQUESTED: ${{ github.event.inputs.publish }}
+  DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+  DOCKERHUB_CI_REPOSITORY: ${{ vars.DOCKERHUB_CI_REPOSITORY }}
+  DOCKERHUB_DEVCONTAINER_REPOSITORY: ${{ vars.DOCKERHUB_DEVCONTAINER_REPOSITORY }}
+  DOCKERHUB_PUBLISHER_REPOSITORY: ${{ vars.DOCKERHUB_PUBLISHER_REPOSITORY }}
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'FloraSync/leaflet-geokit' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      plan: ${{ steps.check.outputs.plan }}
+      archive: ${{ steps.build.outputs.archive }}
+    steps:
+      - name: Checkout dispatch SHA, never a user-supplied ref
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check release provenance and configured destinations
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 docker/release_policy.py release > "$RUNNER_TEMP/plan"
+          cat "$RUNNER_TEMP/plan" >> "$GITHUB_STEP_SUMMARY"
+          digest=$(sha256sum "$RUNNER_TEMP/plan" | cut -d' ' -f1)
+          echo "plan=$digest" >> "$GITHUB_OUTPUT"
+      - name: Build and smoke all three images without registry credentials
+        id: build
+        run: |
+          set -euo pipefail
+          bash docker/release-build.sh
+          digest=$(sha256sum "$RUNNER_TEMP/images.tar" | cut -d' ' -f1)
+          echo "archive=$digest" >> "$GITHUB_OUTPUT"
+          echo "Smoked linux/amd64 image archive SHA-256: $digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Transfer only the exact smoked images for approval
+        if: inputs.publish
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: smoked-images-${{ github.run_id }}
+          path: ${{ runner.temp }}/images.tar
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 2
+
+  publish:
+    needs: build
+    if: inputs.publish && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: dockerhub-release
+    steps:
+      - name: Checkout approved dispatch SHA
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Download this run's immutable image archive
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: smoked-images-${{ github.run_id }}
+          path: ${{ runner.temp }}/bundle
+      - name: Verify and load smoked images
+        env:
+          ARCHIVE: ${{ needs.build.outputs.archive }}
+        run: |
+          set -euo pipefail
+          [[ $ARCHIVE =~ ^[0-9a-f]{64}$ ]]
+          export DOCKER_CONFIG="$RUNNER_TEMP/dockerhub-release-auth"
+          echo "DOCKER_CONFIG=$DOCKER_CONFIG" >> "$GITHUB_ENV"
+          cd "$RUNNER_TEMP/bundle"
+          printf '%s  images.tar\n' "$ARCHIVE" | sha256sum --check --strict
+          docker image load -i images.tar
+          for role in ci devcontainer publisher; do
+            [[ $(docker image inspect --format '{{.Os}}/{{.Architecture}}' "localhost/geokit-release-$role:$CANDIDATE_SHA") == linux/amd64 ]]
+          done
+      - name: Recheck release and all destinations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.build.outputs.plan }}
+        run: |
+          set -euo pipefail
+          python3 docker/release_policy.py release > "$RUNNER_TEMP/plan"
+          [[ $(sha256sum "$RUNNER_TEMP/plan" | cut -d' ' -f1) == "$PLAN" ]]
+          python3 docker/release_policy.py approval
+          python3 docker/release_policy.py hub
+      - name: Login to Docker Hub
+        env:
+          HUB_TOKEN: ${{ secrets.GEOKIT_DOCKERHUB_RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${HUB_TOKEN:?missing protected environment secret}"
+          install -d -m 700 -- "$DOCKER_CONFIG"
+          # Keep the login in the disposable config, not an auto-detected host credential store.
+          umask 077
+          printf '%s\n' '{"auths":{"unused.invalid":{}}}' > "$DOCKER_CONFIG/config.json"
+          printf '%s' "$HUB_TOKEN" | env -u HUB_TOKEN docker login docker.io --username "$DOCKERHUB_USERNAME" --password-stdin
+      - name: Push version tags and verify publicly by digest
+        run: |
+          set -euo pipefail
+          for role in ci devcontainer publisher; do
+            key="DOCKERHUB_${role^^}_REPOSITORY"
+            repo="docker.io/${!key}"
+            source="localhost/geokit-release-$role:$CANDIDATE_SHA"
+            target="$repo:$VERSION_TAG"
+            id=$(docker image inspect --format '{{.Id}}' "$source")
+            docker image tag "$source" "$target"
+            docker image push --platform linux/amd64 "$target"
+            bash docker/verify-remote.sh "$repo" "$VERSION_TAG" "$id" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Remove temporary login
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/dockerhub-release-auth"
