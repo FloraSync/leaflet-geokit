@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'"
+  />
+  <title>GeoKit with an optional Leaflet 2 map</title>
+  <style>
+    body {
+      font: 1rem system-ui;
+      max-width: 60rem;
+      margin: 1rem auto;
+    }
+    leaflet-geokit,
+    iframe {
+      display: block;
+      width: 100%;
+      height: 330px;
+      border: 0;
+    }
+  </style>
+  <h1>GeoKit / Leaflet 1.9.4</h1>
+  <leaflet-geokit
+    zoom="4"
+    draw-marker="true"
+    tile-url="./tile.svg?z={z}&amp;x={x}&amp;y={y}"
+    tile-attribution="Local fixture"
+  ></leaflet-geokit>
+  <h2>Optional Leaflet 2 map (no drawing plugin)</h2>
+  <button type="button" aria-expanded="false">Load v2</button>
+  <div id="candidate"></div>
+  <script type="module">
+    import "./node_modules/@florasync/leaflet-geokit/dist/leaflet-geokit.es.js";
+    const button = document.querySelector("button");
+    const candidate = document.querySelector("#candidate");
+    button.onclick = () => {
+      const load = !candidate.firstElementChild;
+      if (load) {
+        const frame = document.createElement("iframe");
+        frame.title = "Leaflet 2 probe";
+        frame.src = "./map.html?engine=v2";
+        candidate.append(frame);
+      } else {
+        candidate.replaceChildren();
+      }
+      button.textContent = load ? "Remove v2" : "Load v2";
+      button.setAttribute("aria-expanded", String(load));
+    };
+  </script>
+</html>
