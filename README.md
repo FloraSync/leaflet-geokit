@@ -16,6 +16,7 @@ Documentation quick-links
 
 - Branded toolbar, external layer-cake button, trust boundaries and screenshot checklist: [docs/custom-toolbar.md](docs/custom-toolbar.md); runnable [plain HTML example](custom-toolbar.html).
 - Public API tables: [docs/api-reference.md](docs/api-reference.md).
+- [Opt-in place search](docs/api-reference.md#place-search-opt-in-geocoding): choose a provider, center on a result, and optionally add its geometry. No default search service.
 - Integration recipes (including SSR): [docs/integration-recipes.md](docs/integration-recipes.md).
 - Diagnostic event catalog and troubleshooting: [docs/diagnostics.md](docs/diagnostics.md).
 - Release and packed-consumer verification: [docs/release-verification.md](docs/release-verification.md).

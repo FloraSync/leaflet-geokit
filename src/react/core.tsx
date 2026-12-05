@@ -17,6 +17,7 @@ const CHANGE_EVENTS = [
   "leaflet-draw:edited",
   "leaflet-draw:deleted",
   "leaflet-draw:merged",
+  "leaflet-geokit:geocoding-added",
 ] as const;
 
 export interface ReactLeafletGeoKitProps {
@@ -50,7 +51,7 @@ export interface ReactLeafletGeoKitProps {
   /** Initial GeoJSON text to load once on ready. */
   initialGeoJSONText?: string;
 
-  /** Called whenever draw/edit/delete/merge occurs, with latest serialized FeatureCollection. */
+  /** Called after draw/edit/delete/merge or a successful geocoding Add, with the latest serialized FeatureCollection. */
   onChangeText?: (text: string) => void;
   /** Called with parsed FeatureCollection after sync, if parsing is desired by host. */
   onChangeGeoJSON?: (geoJSON: unknown) => void;

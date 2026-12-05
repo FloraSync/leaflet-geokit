@@ -93,7 +93,7 @@ handles.forEach((handle) => handle.destroy());
 ## Data flow
 
 - The shim mounts `<leaflet-geokit>` above the textarea and hides the textarea.
-- GeoJSON edits emit custom events (`leaflet-draw:*`); the shim calls `getGeoJSON()` and writes the serialized value back into the textarea.
+- After draw/edit/delete/merge or a successful **Add to map** (`leaflet-geokit:geocoding-added`), the shim calls `getGeoJSON()` and writes the serialized value back into the textarea. Selecting a search result only centers the map. Neither action submits the form.
 - Initial textarea JSON (if any) is loaded into the map on `leaflet-draw:ready`.
 
 ## Troubleshooting

@@ -55,6 +55,8 @@ export function MapEditor() {
 }
 ```
 
+A successful geocoding **Add to map** updates `onChangeText` and `onChangeGeoJSON` with the full collection. Selecting a result only centers the map; neither action invokes Save.
+
 ## Choosing an entrypoint
 
 - Use [`@florasync/leaflet-geokit/react`](../../package.json:9) when your app already owns Leaflet + Leaflet.draw runtime and CSS.

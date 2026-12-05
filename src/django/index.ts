@@ -11,6 +11,7 @@ const CHANGE_EVENTS = [
   "leaflet-draw:edited",
   "leaflet-draw:deleted",
   "leaflet-draw:merged",
+  "leaflet-geokit:geocoding-added",
 ] as const;
 
 export type DjangoShimPhase = "mount" | "parse" | "sync";

@@ -82,6 +82,47 @@ zoom limits and runtime flags) serialize controller rebuilds. Tile configuration
 updates the basemap. Prefer configuration before connection over repeated
 structural changes. Do not infer new properties by camel-casing attributes.
 
+## Place search (opt-in geocoding)
+
+Search is off by default. `geocoding` mounts a lazy control; it **does not select a service**. Choose a provider and deliberately configure where submitted addresses go. For a Nominatim-compatible deployment, configure the **search endpoint**, not the service root:
+
+```html
+<leaflet-geokit
+  geocoding
+  geocoding-provider="nominatim"
+  geocoding-options='{"endpoint":"/my-geocoding-proxy/search"}'
+  geocoding-placeholder="Find a parcel"
+  geocoding-ingest
+></leaflet-geokit>
+```
+
+Only form submission searches. The adapter sends a GET with `q`, `format=jsonv2`, `polygon_geojson=1`, and `limit=5`; it neither forwards browser credentials nor follows redirects. Configure CORS if cross-origin. Missing/invalid configuration disables the form; there is **no public fallback**. Update `geocoding-options` (JSON `NominatimOptions`: `endpoint`, optional plain-text `attribution` and HTTP(S) `attributionUrl`) to switch at runtime. Do not put secrets in browser configuration.
+
+Result selection **centers only**. The separate **Add to map** button requires `geocoding-ingest`, a selected result with valid geometry, and a map that is not `read-only`. `leaflet-draw:ingest` is a synchronous **before-import** hook for transforming incoming data, not a change signal. Add validates the transformed collection before appending any features. If a hook produces invalid geometry or an ID already on the map, the entire Add is rejected: existing geometry, credits, and host bindings stay unchanged. The user can retry the selected result. Add never calls Save or replaces existing layers. Only after a nonempty Add succeeds, the element emits `leaflet-geokit:geocoding-added` with `{ featureIds: string[] }` (`GeocodingAddedDetail`). These are the actual editing feature IDs, including expanded multipart results. Django then updates its form field; React and Preact call `onChangeText` and `onChangeGeoJSON`. Selection, failed Adds and empty imports send no such notification. Nothing submits the host form. Absent geometry permits centering but not adding; malformed labels, coordinates, and geometries are discarded.
+
+**Attribution on the map and in exports.** Search-panel attribution describes the active provider. Independently, added geometry carries `properties.name`, the plain-text `properties.attribution`, and `properties["geokit:credits"]` (an array of `{text, url?}`). GeoKit shows each distinct source in the map attribution control while its layer is shown, even if the search provider changes or search is disabled. Hiding/removing the last matching layer or replacing/clearing its data removes that credit, not the basemap credit. The map’s polygon merge retains the union of its source credits. Plain `attribution` fields alone are not interpreted as HTML or retroactively assigned a provider. GeoJSON with the credit properties intact restores those credits on import; when transforming, storing, or displaying exported data elsewhere, preserve the metadata and display the credit yourself. GeoKit does not persist a separate attribution registry or infer missing provenance.
+
+Alternatively set `map.geocodingProvider` to a `GeocodingProvider`. This overrides the attributes; set it to `null` or `undefined` to return to them. The provider must supply visible `attribution` and `search(query, { signal })` returning a promise of `GeocodingResult[]` (or a readonly array). Return finite numeric WGS84 `latitude`/`longitude`, a nonblank `label`, and optionally a GeoJSON `geometry` in **longitude, latitude** order. Keep service keys on your server. For programmatic use of the built-in adapter:
+
+```ts
+import type { LeafletDrawMapElementAPI } from "@florasync/leaflet-geokit";
+import { createNominatimProvider } from "@florasync/leaflet-geokit/geocoding";
+
+const map = document.querySelector<HTMLElement & LeafletDrawMapElementAPI>(
+  "leaflet-geokit",
+)!;
+map.geocodingProvider = createNominatimProvider({
+  endpoint: "/my-geocoding-proxy/search",
+});
+map.setAttribute("geocoding", "");
+```
+
+Subscribe **on the element** to `leaflet-geokit:geocoding-start` (`{query}`), `leaflet-geokit:geocoding-results` (`{query, results}`; detached, possibly empty), and `leaflet-geokit:geocoding-error` (`{code, query?}`; `configuration`, `load`, `search`, `center`, or `add`). Treat event data as private; do not log user addresses by default. Editing the input, resubmitting, changing configuration, disabling or disconnecting invalidates the prior search. There is no autocomplete, retry, background query, or persistent result cache. Style `::part(geocoding)` or set `--geokit-geocoding-bg` and `--geokit-geocoding-color`. When serving the package directly, keep the emitted `dist` files at their relative paths so the optional chunks can load.
+
+### Public Nominatim is not a generic backend
+
+The [OSMF Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/) applies to its public server, **not** every Nominatim-compatible deployment. Public use requires a deliberate, informed decision by the application operator. It is limited to moderate, user-initiated use: **at most one request per second across the entire website/application**, not per browser, map, user, or proxy instance. Browser debouncing and aborts cannot enforce this. Where possible proxy and cache responses; enforce the aggregate limit at a shared upstream boundary and keep the upstream switchable without a software update. Identify the application by a valid HTTP Referer or identifying User-Agent; display OpenStreetMap attribution and respect the data's ODbL licence. Do not send personal or confidential material. Autocomplete and systematic querying are prohibited. Do not offer the public endpoint as a generic no-code/low-code/vibe-coding search service. Use a self-hosted or contracted provider if those restrictions do not fit. Custom providers must comply with their own terms.
+
 ## Object and property-only configuration
 
 | Property             | Type / semantics                                                                                                                                            |

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add opt-in place search to `<leaflet-geokit>`. The host supplies a provider or Nominatim-compatible endpoint. Selecting a result centers the map; only the separate **Add to map** action imports geometry. No search request is sent on load or while typing.
+
 ## 0.11.1 - 2026-12-04
 
 - Require MapLibre GL JS 5.24.1 or later within v5 for the optional PMTiles renderer. If your app pins 5.24.0, upgrade it alongside GeoKit. Apps using only the core map do not need to install MapLibre.

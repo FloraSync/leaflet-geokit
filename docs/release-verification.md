@@ -49,6 +49,8 @@ npm run test:e2e:pmtiles
 [Release Candidate](https://github.com/FloraSync/leaflet-geokit/blob/main/.github/workflows/release-candidate.yml) packs the tested
 `dist/` without rebuilding it. Before upload, `node scripts/verify-browser-package.mjs <candidate.tgz>` loads the core and Django modules directly from those bytes in Chromium, draws markers, and reopens and synchronizes a saved GeoJSON field. This catches bundle-only failures that the Vite dev server and a declaration check cannot see.
 
+`npm run test:geocoding:packed -- <candidate.tgz>` exercises the same archive with intercepted network traffic. It checks lazy loading, submit-only search, centering versus Add, and feature credits after a provider swap, disabling search, merging, and clearing. The Django case reads the submitted `FormData`; React and Preact use installed peer runtimes and read the rendered text and GeoJSON callback state. Each shim also retries an Add after a one-shot ingest hook invalidates its geometry: the failed Add must leave only the seed, and the retry must synchronize exactly one valid result without Save. A batch with a colliding feature ID must leave the original features and credits intact. These checks verify client bindings, not backend persistence.
+
 A PR run verifies the merge candidate; it cannot
 publish. After merge, use the successful `develop` push run, its promoted SHA
 and its tarball SHA-256 for [manual publication](https://github.com/FloraSync/leaflet-geokit/blob/main/.github/workflows/npm-publish.yml).

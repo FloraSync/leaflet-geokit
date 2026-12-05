@@ -145,6 +145,9 @@ jobs:
       - name: Exercise core and Django in Chromium from the exact tarball
         run: node scripts/verify-browser-package.mjs "$RUNNER_TEMP"/release-artifact/*.tgz
 
+      - name: Verify opt-in geocoding from the exact tarball
+        run: node scripts/verify-geocoding-package.mjs "$RUNNER_TEMP"/release-artifact/*.tgz
+
       - name: Upload immutable npm package artifact
         uses: actions/upload-artifact@v4
         with:
