@@ -178,7 +178,7 @@ it("a failed Add can be retried after reselecting the result while it was pendin
   const added = vi.fn();
   el.addEventListener("leaflet-geokit:geocoding-added", added);
   let reject!: () => void;
-  vi.spyOn(el, "addFeatures").mockImplementation(
+  vi.spyOn(el, "importGeoJSON").mockImplementation(
     () => new Promise((_, rej) => (reject = rej)),
   );
   el.geocodingProvider = {
@@ -208,7 +208,7 @@ it("a failed Add can be retried after reselecting the result while it was pendin
 it("a late Add completion cannot change the UI for the edited query", async () => {
   const el = await mount();
   let reject!: (error: Error) => void;
-  vi.spyOn(el, "addFeatures").mockImplementation(
+  vi.spyOn(el, "importGeoJSON").mockImplementation(
     () => new Promise((_, rej) => (reject = rej)),
   );
   el.geocodingProvider = {
@@ -278,9 +278,9 @@ it("publishes a completed Add after a query edit without overwriting the new UI"
   const pending = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const append = el.addFeatures.bind(el);
-  vi.spyOn(el, "addFeatures").mockImplementation(async (fc) => {
-    const ids = await append(fc);
+  const importGeoJSON = el.importGeoJSON.bind(el);
+  vi.spyOn(el, "importGeoJSON").mockImplementation(async (...args) => {
+    const ids = await importGeoJSON(...args);
     await pending;
     return ids;
   });

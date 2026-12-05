@@ -15,7 +15,12 @@ const seed = {
     {
       type: "Feature",
       id: "seed",
-      properties: { name: "Seed" },
+      properties: {
+        name: "Seed",
+        "geokit:credits": [
+          { text: "Seed survey", url: "https://seed.invalid/license" },
+        ],
+      },
       geometry: { type: "Point", coordinates: [0, 0] },
     },
   ],
@@ -101,7 +106,7 @@ export async function verifyGeocodingShims(browser, read, entries) {
               "geocoding-ingest": true,
             };
             const initialGeoJSONText = JSON.stringify(seed);
-            window.writes = 0;
+            window.writes = { text: 0, geo: 0 };
             if (shim === "django") {
               const { initDjangoGeokit } = await import("/django/index.js");
               const field = document.querySelector("textarea");
@@ -116,7 +121,7 @@ export async function verifyGeocodingShims(browser, read, entries) {
                   return desc.get.call(this);
                 },
                 set(value) {
-                  window.writes++;
+                  window.writes.text++;
                   desc.set.call(this, value);
                 },
               });
@@ -140,9 +145,12 @@ export async function verifyGeocodingShims(browser, read, entries) {
                   h(MapWidget, {
                     attributes: attrs,
                     initialGeoJSONText,
-                    onChangeText: setText,
+                    onChangeText: (value) => {
+                      window.writes.text++;
+                      setText(value);
+                    },
                     onChangeGeoJSON: (value) => {
-                      window.writes++;
+                      window.writes.geo++;
                       setGeo((previous) =>
                         JSON.stringify(previous) === JSON.stringify(value)
                           ? previous
@@ -182,20 +190,34 @@ export async function verifyGeocodingShims(browser, read, entries) {
         .poll(async () => (await live()).features.map((f) => f.id))
         .toEqual(["seed"]);
       const before = await live();
-      await expect.poll(observed).toEqual(before);
+      const assertBound = async (expected) => {
+        await expect
+          .poll(observed, { message: `${shim}: bound text` })
+          .toEqual(expected);
+        if (shim !== "django")
+          await expect
+            .poll(async () =>
+              JSON.parse(await page.locator("#geo").textContent()),
+            )
+            .toEqual(expected);
+      };
+      await assertBound(before);
       await expect
-        .poll(() => page.evaluate(() => window.writes))
+        .poll(() => page.evaluate(() => window.writes.text))
         .toBeGreaterThan(0);
       const writes = await page.evaluate(() => window.writes);
       await map.evaluate((el) => {
         window.added = [];
         window.saves = 0;
+        window.ingests = 0;
+        el.addEventListener("leaflet-draw:ingest", () => window.ingests++);
         el.addEventListener("tool:save", () => window.saves++);
         el.addEventListener("leaflet-geokit:geocoding-added", (event) =>
           window.added.push(event.detail),
         );
         el.geocodingProvider = {
           attribution: "Parcel catalog",
+          attributionUrl: "https://parcel.invalid/license",
           search: async () => [
             {
               label: "Parcel",
@@ -207,61 +229,136 @@ export async function verifyGeocodingShims(browser, read, entries) {
         };
       });
       const field = page.getByRole("searchbox", { name: "Search places" });
-      await field.fill("parcel");
-      await field.press("Enter");
-      await page.getByRole("button", { name: "Parcel", exact: true }).click();
-      assert.deepEqual(await live(), before);
-      assert.deepEqual(await observed(), before);
-      assert.equal(await page.evaluate(() => window.writes), writes);
-      await page.getByRole("button", { name: "Add to map" }).click();
-      await expect
-        .poll(async () => (await live()).features.map((f) => f.properties.name))
-        .toEqual(["Seed", "Parcel"]);
-      const after = await live();
-      await expect
-        .poll(observed, { message: `${shim}: actual bound value after Add` })
-        .toEqual(after);
-      console.log(
-        `${shim}: map=${after.features.map((f) => f.properties.name)}; bound=${(await observed()).features.map((f) => f.properties.name)}`,
-      );
-      if (shim !== "django")
+      const add = page.getByRole("button", { name: "Add to map" });
+      const status = map.locator(".geokit-geocoding [role=status]");
+      const select = async (query) => {
+        await field.fill(query);
+        await field.press("Enter");
+        await page.getByRole("button", { name: "Parcel", exact: true }).click();
+      };
+      const assertCounts = async (ingests, added) => {
         assert.deepEqual(
-          JSON.parse(await page.locator("#geo").textContent()),
-          after,
+          await page.evaluate(() => ({
+            ingests: window.ingests,
+            added: window.added,
+            saves: window.saves,
+            writes: window.writes,
+          })),
+          {
+            ingests,
+            added,
+            saves: 0,
+            writes: {
+              text: writes.text + added.length,
+              geo: writes.geo + (shim === "django" ? 0 : added.length),
+            },
+          },
         );
-      assert.deepEqual(await page.evaluate(() => window.added), [
-        { featureIds: [after.features[1].id] },
-      ]);
-      assert.equal(await page.evaluate(() => window.saves), 0);
-      assert.equal(await page.evaluate(() => window.writes), writes + 1);
-      assert.deepEqual(unexpected, []);
-      // An ingest hook may legitimately filter out the entire input. No host write on a no-op.
+      };
+      const credits = map.locator(".leaflet-control-attribution");
+      const assertLayers = async (count) => {
+        assert.equal(await map.evaluate((el) => el.status.featureCount), count);
+        await expect(
+          map.locator(".leaflet-marker-pane .leaflet-marker-icon"),
+        ).toHaveCount(count);
+        const seedCredit = credits.getByRole("link", { name: "Seed survey" });
+        await expect(seedCredit).toBeVisible();
+        await expect(seedCredit).toHaveAttribute(
+          "href",
+          "https://seed.invalid/license",
+        );
+        const parcelCredit = credits.getByRole("link", {
+          name: "Parcel catalog",
+        });
+        if (count === 1) await expect(parcelCredit).toHaveCount(0);
+        else {
+          await expect(parcelCredit).toBeVisible();
+          await expect(parcelCredit).toHaveAttribute(
+            "href",
+            "https://parcel.invalid/license",
+          );
+        }
+      };
+      await select("parcel");
+      assert.deepEqual(await live(), before);
+      await assertBound(before);
+      await assertCounts(0, []);
+      await assertLayers(1);
+
+      // A valid provider result becomes invalid only inside the documented transform hook.
       await map.evaluate((el) =>
         el.addEventListener(
           "leaflet-draw:ingest",
           (event) => {
-            event.detail.fc.features = [];
+            event.detail.fc.features[0].geometry.coordinates = [];
           },
           { once: true },
         ),
       );
-      await field.fill("filtered");
-      await field.press("Enter");
-      await page.getByRole("button", { name: "Parcel", exact: true }).click();
-      await page.getByRole("button", { name: "Add to map" }).click();
-      await expect(
-        map
-          .locator("[role=status]")
-          .filter({ hasText: "Could not add this result." }),
-      ).toBeVisible();
-      assert.deepEqual(await observed(), after);
-      assert.deepEqual(await live(), after);
-      assert.equal(await page.evaluate(() => window.writes), writes + 1);
-      assert.equal(await page.evaluate(() => window.added.length), 1);
-      assert.equal(await page.evaluate(() => window.saves), 0);
+      await add.click();
+      await expect(status).toHaveText("Could not add this result.");
+      const failed = await live();
+      await assertBound(before);
+      await assertCounts(1, []);
+      await assertLayers(1);
+
+      // Retry the same selected result without a second search or transform.
+      await add.click();
+      await expect(status).toHaveText("Added to map.");
+      const after = await live();
+      await assertBound(after);
+      const points = (fc) =>
+        fc.features
+          .map((f) => `${f.properties.name}[${f.geometry.coordinates}]`)
+          .join(", ");
+      console.log(
+        `${shim}: map after failed Add=${points(failed)}; bound after retry=${points(await observed())}`,
+      );
+      assert.deepEqual(failed, before);
+      assert.deepEqual(
+        after.features.map((f) => f.properties.name),
+        ["Seed", "Parcel"],
+      );
+      assert.deepEqual(after.features[0], before.features[0]);
+      const parcel = after.features[1];
+      assert.deepEqual(parcel.geometry, { type: "Point", coordinates: [1, 2] });
+      assert.equal(typeof parcel.id, "string");
+      assert.notEqual(parcel.id, before.features[0].id);
+      const added = [{ featureIds: [parcel.id] }];
+      await assertCounts(2, added);
+      await assertLayers(2);
+
+      // No host write for a filtered input or a batch whose last ID collides with Seed.
+      for (const [i, query] of ["filtered", "collision"].entries()) {
+        await select(query);
+        await map.evaluate(
+          (el, query) =>
+            el.addEventListener(
+              "leaflet-draw:ingest",
+              ({ detail }) => {
+                const [first] = detail.fc.features;
+                detail.fc = {
+                  type: "FeatureCollection",
+                  features:
+                    query === "filtered"
+                      ? []
+                      : [first, { ...first, id: "seed" }],
+                };
+              },
+              { once: true },
+            ),
+          query,
+        );
+        await add.click();
+        await expect(status).toHaveText("Could not add this result.");
+        assert.deepEqual(await live(), after);
+        await assertBound(after);
+        await assertCounts(3 + i, added);
+        await assertLayers(2);
+      }
       assert.deepEqual(unexpected, []);
       console.log(
-        `Packed ${shim}: selection and filtered Add did not write; one successful Add synchronized ${shim === "django" ? "FormData" : "text and GeoJSON state"} without Save.`,
+        `Packed ${shim}: retry synchronized once without Save; filtered and colliding batches preserved geometry, credits and bindings.`,
       );
     } catch (error) {
       failures.push(new Error(shim + ": " + error.message));

@@ -14,7 +14,7 @@ import { GeoKitEvent } from "../types/events";
 type Host = HTMLElement &
   Pick<
     LeafletDrawMapElementAPI,
-    "addFeatures" | "setView" | "geocodingProvider" | "readOnly"
+    "importGeoJSON" | "setView" | "geocodingProvider" | "readOnly"
   >;
 function configuredProvider(host: Host): GeocodingProvider {
   if (host.geocodingProvider != null) {
@@ -131,20 +131,24 @@ export function mountGeocoding(host: Host, lifetime: AbortSignal): void {
       if (!current() || action.disabled) return;
       action.disabled = true;
       try {
-        const featureIds = await host.addFeatures({
-          type: "FeatureCollection",
-          features: [
-            {
-              type: "Feature",
-              properties: {
-                name: result.label,
-                attribution: source.text,
-                [CREDIT_KEY]: [{ ...source }],
+        // The ingest hook can replace the whole collection; validate its output before appending.
+        const featureIds = await host.importGeoJSON(
+          {
+            type: "FeatureCollection",
+            features: [
+              {
+                type: "Feature",
+                properties: {
+                  name: result.label,
+                  attribution: source.text,
+                  [CREDIT_KEY]: [{ ...source }],
+                },
+                geometry: structuredClone(geometry),
               },
-              geometry: structuredClone(geometry),
-            },
-          ],
-        });
+            ],
+          },
+          { behavior: "add", validate: true },
+        );
         if (!featureIds.length) throw new Error("No features added");
         // A completed write belongs to the host, even if the search panel has changed.
         host.dispatchEvent(
