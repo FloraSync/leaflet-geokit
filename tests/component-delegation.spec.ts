@@ -39,9 +39,6 @@ describe("LeafletDrawMapElement — delegation & reflection", () => {
     expect(el.getAttribute("longitude")).toBe("20");
     expect(el.getAttribute("zoom")).toBe("7");
 
-    // Spy likely called multiple times due to attributeChangedCallback; verify last call args
-    expect(setViewSpy).toHaveBeenCalled();
-    const last = setViewSpy.mock.calls.at(-1)!;
-    expect(last).toEqual([10, 20, 7]);
+    expect(setViewSpy).toHaveBeenCalledExactlyOnceWith(10, 20, 7);
   });
 });

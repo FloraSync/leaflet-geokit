@@ -5,6 +5,7 @@ import type {
   LayerCakeSessionUpdate,
 } from "@src/types/layers";
 import type {
+  GeocodingProvider,
   GeoJSONImportBehavior,
   GeoJSONImportOptions,
   GeoJSONExportOptions,
@@ -73,6 +74,7 @@ export class LeafletDrawMapElement
   private _latitude = 0;
   private _longitude = 0;
   private _zoom = 2;
+  private _reflectingView = false;
   private _minZoom?: number;
   private _maxZoom?: number;
   private _tileUrl = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
@@ -95,6 +97,41 @@ export class LeafletDrawMapElement
 
   // Controller
   private _controller: MapController | null = null;
+
+  private _geocodingProvider?: GeocodingProvider | null;
+  private _geocodingLifetime?: AbortController;
+
+  get geocodingProvider() {
+    return this._geocodingProvider;
+  }
+  set geocodingProvider(value: GeocodingProvider | null | undefined) {
+    this._geocodingProvider = value;
+    this._syncGeocoding();
+  }
+
+  private _syncGeocoding(): void {
+    this._geocodingLifetime?.abort();
+    this._geocodingLifetime = undefined;
+    if (
+      !this.isConnected ||
+      !this._status.ready ||
+      !this.hasAttribute("geocoding")
+    )
+      return;
+    const lifetime = (this._geocodingLifetime = new AbortController());
+    void import("../lib/geocoding-control.js")
+      .then(({ mountGeocoding }) => {
+        if (!lifetime.signal.aborted) mountGeocoding(this, lifetime.signal);
+      })
+      .catch(() => {
+        if (!lifetime.signal.aborted)
+          this.dispatchEvent(
+            new CustomEvent(GeoKitEvent.GeocodingError, {
+              detail: { code: "load" },
+            }),
+          );
+      });
+  }
 
   // External Leaflet configuration
   private _useExternalLeaflet = false;
@@ -213,6 +250,12 @@ export class LeafletDrawMapElement
 
   constructor() {
     super();
+    // Preserve a provider assigned before customElements.define(), then expose the
+    // prototype setter so replacing it also cancels work for that former provider.
+    if (Object.prototype.hasOwnProperty.call(this, "geocodingProvider")) {
+      this._geocodingProvider = this.geocodingProvider;
+      Reflect.deleteProperty(this, "geocodingProvider");
+    }
     this._root = this.attachShadow({ mode: "open" });
 
     // Basic internal styles and map container; real CSS injection will be added in controller milestone
@@ -313,6 +356,7 @@ export class LeafletDrawMapElement
         onReady: (detail) => {
           // Ready listeners may synchronously install an optional basemap.
           this._setStatus({ state: "ready", ready: true, busy: false });
+          this._syncGeocoding();
           this.dispatchEvent(new CustomEvent(DrawEvent.Ready, { detail }));
           void this._syncStatusFromController({
             state: "ready",
@@ -463,10 +507,13 @@ export class LeafletDrawMapElement
 
   async disconnectedCallback(): Promise<void> {
     this._logger.debug("disconnectedCallback");
+    this._geocodingLifetime?.abort();
     this._activeTileProvider = "tile-url";
     this._providerCapabilityError = null;
     if (this._controller) {
-      await this._controller.destroy();
+      const controller = this._controller;
+      await controller.destroy();
+      if (this._controller !== controller) return; // Already reconnected.
       this._controller = null;
     }
     this._activeTool = null;
@@ -523,6 +570,11 @@ export class LeafletDrawMapElement
       "marker-popup-anchor",
       "tool-button-config",
       "toolbar-groups",
+      "geocoding",
+      "geocoding-provider",
+      "geocoding-options",
+      "geocoding-placeholder",
+      "geocoding-ingest",
       "theme-url",
       // draw controls
       "draw-polygon",
@@ -544,6 +596,10 @@ export class LeafletDrawMapElement
     _old: string | null,
     value: string | null,
   ): void {
+    if (name === "geocoding" || name.startsWith("geocoding-")) {
+      if (value !== _old) this._syncGeocoding();
+      return;
+    }
     this._logger.debug("attributeChanged", { name, value });
 
     switch (name) {
@@ -604,6 +660,7 @@ export class LeafletDrawMapElement
         break;
       case "read-only":
         this._readOnly = value !== null;
+        this._syncGeocoding();
         break;
       case "log-level":
         this._logLevel = (value as LogLevel) ?? this._logLevel;
@@ -631,6 +688,7 @@ export class LeafletDrawMapElement
     // If controller exists, propagate relevant changes
     if (this._controller) {
       if (name === "latitude" || name === "longitude" || name === "zoom") {
+        if (this._reflectingView) return;
         // Update view without full re-init
         void this._controller.setView(
           this._latitude,
@@ -1485,10 +1543,16 @@ export class LeafletDrawMapElement
 
   async setView(lat: number, lng: number, zoom?: number): Promise<void> {
     this._logger.debug("setView", { lat, lng, zoom });
-    // Reflect properties to maintain consistency
-    this.latitude = lat;
-    this.longitude = lng;
-    if (typeof zoom === "number") this.zoom = zoom;
+    // Reflect the tuple atomically: intermediate attribute updates otherwise
+    // move the map repeatedly and reset interactive zoom to the initial value.
+    this._reflectingView = true;
+    try {
+      this.latitude = lat;
+      this.longitude = lng;
+      if (typeof zoom === "number") this.zoom = zoom;
+    } finally {
+      this._reflectingView = false;
+    }
     if (this._controller) {
       await this._controller.setView(lat, lng, zoom);
     }

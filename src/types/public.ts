@@ -15,6 +15,8 @@ import type {
   LayerCakeSessionUpdate,
 } from "@src/types/layers";
 export * from "@src/types/layers";
+import type { GeocodingProvider } from "./geocoding";
+export type * from "./geocoding";
 import type { BasemapAdapter, ProviderDiagnostics } from "@src/lib/providers";
 
 /**
@@ -459,6 +461,8 @@ export interface TileProviderChangedDetail {
  * This is provided for typing in TS consumers who may cast the element.
  */
 export interface LeafletDrawMapElementAPI {
+  /** Takes precedence over declarative geocoding-provider; geocoding must still be enabled. */
+  geocodingProvider?: GeocodingProvider | null;
   // Properties (reflect attributes)
   latitude: number;
   longitude: number;

@@ -113,6 +113,9 @@ export const DrawEvent = {
 
 export const GeoKitEvent = {
   Status: "leaflet-geokit:status",
+  GeocodingStart: "leaflet-geokit:geocoding-start",
+  GeocodingResults: "leaflet-geokit:geocoding-results",
+  GeocodingError: "leaflet-geokit:geocoding-error",
   Diagnostic: "leaflet-geokit:diagnostic",
   ToolCommand: "leaflet-geokit:tool-command",
   ToolCommanded: "leaflet-geokit:tool-commanded",
