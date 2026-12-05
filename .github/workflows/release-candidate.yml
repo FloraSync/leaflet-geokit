@@ -25,7 +25,8 @@ permissions:
 jobs:
   validate:
     name: Validate release candidate
-    runs-on: ubuntu-latest
+    # Update with the CI browser job when changing the locked Playwright version.
+    runs-on: ubuntu-24.04
     outputs:
       candidate_sha: ${{ steps.candidate.outputs.sha }}
       tarball_sha256: ${{ steps.package.outputs.sha256 }}
@@ -67,6 +68,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Audit the locked dependencies (including development tools)
+        run: npm audit --include=dev --audit-level=low
+
       - name: Check formatting
         run: npm run prettier:check
 
@@ -95,7 +99,8 @@ jobs:
         run: |
           artifact_dir="$RUNNER_TEMP/release-artifact"
           mkdir -p "$artifact_dir"
-          npm pack --pack-destination "$artifact_dir"
+          # Do not run prepack: the browser and packed-consumer checks tested this dist.
+          npm pack --ignore-scripts --pack-destination "$artifact_dir"
 
           shopt -s nullglob
           archives=("$artifact_dir"/*.tgz)
@@ -136,6 +141,9 @@ jobs:
           echo "sha256=$archive_sha256" >> "$GITHUB_OUTPUT"
           echo "artifact_name=$artifact_name" >> "$GITHUB_OUTPUT"
           echo "Candidate artifact: $artifact_name ($archive_sha256)"
+
+      - name: Exercise core and Django in Chromium from the exact tarball
+        run: node scripts/verify-browser-package.mjs "$RUNNER_TEMP"/release-artifact/*.tgz
 
       - name: Upload immutable npm package artifact
         uses: actions/upload-artifact@v4

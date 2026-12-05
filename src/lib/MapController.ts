@@ -908,9 +908,14 @@ export class MapController {
   }
 
   private resolveLeaflet(opts: MapControllerOptions): typeof BundledL {
+    // Leaflet.draw augments Leaflet's CommonJS export after import. A production
+    // ESM namespace wrapper can omit Draw.Event even though Control.Draw exists.
+    const bundled =
+      (BundledL as typeof BundledL & { default?: typeof BundledL }).default ??
+      BundledL;
     const preferExternal = opts.useExternalLeaflet;
     if (!preferExternal) {
-      return BundledL;
+      return bundled;
     }
 
     if (opts.leaflet && assertDrawPresent(opts.leaflet)) {
@@ -928,7 +933,7 @@ export class MapController {
       message:
         "External Leaflet requested but Draw APIs were missing; falling back to bundled Leaflet/Draw",
     });
-    return BundledL;
+    return bundled;
   }
 
   // ---------------- Lifecycle ----------------
@@ -1415,24 +1420,8 @@ export class MapController {
 
   async fitBoundsToData(paddingRatio: number = 0.05): Promise<void> {
     if (!this.map) return;
-    const b = this.store.bounds();
-    if (!b) return;
-    const boundsLiteral = b as unknown as BundledL.LatLngBoundsLiteral;
-    const bounds = this.L.latLngBounds(boundsLiteral);
-    // Compute padded bounds by interpolating
-    if (paddingRatio > 0) {
-      const sw = bounds.getSouthWest();
-      const ne = bounds.getNorthEast();
-      const latPad = (ne.lat - sw.lat) * paddingRatio;
-      const lngPad = (ne.lng - sw.lng) * paddingRatio;
-      const padded = this.L.latLngBounds(
-        this.L.latLng(sw.lat - latPad, sw.lng - lngPad),
-        this.L.latLng(ne.lat + latPad, ne.lng + lngPad),
-      );
-      this.map.fitBounds(padded);
-    } else {
-      this.map.fitBounds(bounds);
-    }
+    const bounds = this.store.bounds();
+    if (bounds) await this.fitBounds(bounds, paddingRatio);
   }
 
   async fitBounds(
@@ -1440,20 +1429,14 @@ export class MapController {
     paddingRatio: number = 0.05,
   ): Promise<void> {
     if (!this.map) return;
-    const bounds = (this.L as any).latLngBounds(boundsTuple as any);
-    if (paddingRatio > 0) {
-      const sw = bounds.getSouthWest();
-      const ne = bounds.getNorthEast();
-      const latPad = (ne.lat - sw.lat) * paddingRatio;
-      const lngPad = (ne.lng - sw.lng) * paddingRatio;
-      const padded = (this.L as any).latLngBounds(
-        (this.L as any).latLng(sw.lat - latPad, sw.lng - lngPad),
-        (this.L as any).latLng(ne.lat + latPad, ne.lng + lngPad),
-      );
-      this.map.fitBounds(padded);
-    } else {
-      this.map.fitBounds(bounds);
+    const [sw, ne] = boundsTuple;
+    if (sw[0] === ne[0] && sw[1] === ne[1]) {
+      // A single location has no extent. Fitting it can produce infinite zoom.
+      this.map.setView(sw, this.map.getZoom());
+      return;
     }
+    const bounds = this.L.latLngBounds(boundsTuple);
+    this.map.fitBounds(paddingRatio > 0 ? bounds.pad(paddingRatio) : bounds);
   }
 
   async setView(lat: number, lng: number, zoom?: number): Promise<void> {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import * as L from "leaflet";
+import Leaflet, * as L from "leaflet";
 import { MapController } from "@src/lib/MapController";
 
 // Mock Leaflet.draw if needed, though it should be available in happy-dom via imports
@@ -1104,6 +1104,23 @@ describe("MapController", () => {
     controller.destroy();
   });
 
+  it("centers a point extent without changing the current zoom", async () => {
+    const controller = new MapController(opts);
+    await controller.init();
+    try {
+      const map: L.Map = (controller as any).map;
+      const zoom = map.getZoom();
+      await controller.fitBounds([
+        [39, -105],
+        [39, -105],
+      ]);
+      expect(map.getCenter()).toEqual(L.latLng(39, -105));
+      expect(map.getZoom()).toBe(zoom);
+    } finally {
+      await controller.destroy();
+    }
+  });
+
   it("falls back to bundled Leaflet when external mode is requested but Draw is missing", async () => {
     const logger = {
       debug: vi.fn(),
@@ -1133,7 +1150,8 @@ describe("MapController", () => {
     });
 
     try {
-      expect((controller as any).L).toBe(L);
+      expect((controller as any).L).toBe(Leaflet);
+      expect((controller as any).L.Draw.Event.CREATED).toBe("draw:created");
       expect(logger.warn).toHaveBeenCalledWith(
         "leaflet-runtime:external-fallback-bundled",
         expect.objectContaining({

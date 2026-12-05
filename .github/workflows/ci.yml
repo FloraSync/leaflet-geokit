@@ -29,7 +29,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Typecheck
         run: npm run typecheck
@@ -51,10 +51,10 @@ jobs:
           path: coverage
 
   e2e:
-    name: E2E (optional)
-    runs-on: ubuntu-latest
+    name: E2E (Chromium)
+    # Match the release browser job; Playwright 1.58 does not support Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     needs: unit
-    continue-on-error: true
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -66,7 +66,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Install Playwright Browsers
         run: npm run e2e:install

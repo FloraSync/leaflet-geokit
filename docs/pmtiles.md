@@ -5,7 +5,7 @@ The core and `/external` entrypoints do not import renderer dependencies. Instal
 these optional peers only when using this entrypoint:
 
 ```sh
-npm install maplibre-gl@5.24.0 @maplibre/maplibre-gl-leaflet@0.1.4 pmtiles@4.5.0
+npm install maplibre-gl@5.24.1 @maplibre/maplibre-gl-leaflet@0.1.4 pmtiles@4.5.0
 ```
 
 These exact versions, Leaflet 1.9.4 and Leaflet.draw 1.0.4 are exercised by the
