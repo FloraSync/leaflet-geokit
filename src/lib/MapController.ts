@@ -141,11 +141,7 @@ export interface MapControllerOptions {
 }
 
 type CreatedLayerType =
-  | "polygon"
-  | "polyline"
-  | "rectangle"
-  | "circle"
-  | "marker";
+  "polygon" | "polyline" | "rectangle" | "circle" | "marker";
 
 const CREATED_LAYER_EVENT_BY_TYPE: Record<
   CreatedLayerType,
@@ -1736,8 +1732,7 @@ export class MapController {
 
   private createDefaultMarkerIcon(): BundledL.Icon | null {
     const DefaultIcon = this.L.Icon?.Default as
-      | (new () => BundledL.Icon)
-      | undefined;
+      (new () => BundledL.Icon) | undefined;
     return DefaultIcon ? new DefaultIcon() : null;
   }
 
@@ -2020,8 +2015,7 @@ export class MapController {
 
   private canTriggerRulerTool(): boolean {
     const ruler = this.rulerControl as
-      | (BundledL.Control.Ruler & { _toggleMeasure?: () => void })
-      | null;
+      (BundledL.Control.Ruler & { _toggleMeasure?: () => void }) | null;
     return (
       typeof ruler?._toggleMeasure === "function" ||
       Boolean(this.container.querySelector<HTMLElement>(".leaflet-ruler"))
@@ -2030,8 +2024,7 @@ export class MapController {
 
   private isRulerActive(): boolean {
     const ruler = this.rulerControl as
-      | (BundledL.Control.Ruler & { _choice?: boolean })
-      | null;
+      (BundledL.Control.Ruler & { _choice?: boolean }) | null;
     return (
       ruler?._choice === true ||
       Boolean(this.container.querySelector(".leaflet-ruler-clicked"))

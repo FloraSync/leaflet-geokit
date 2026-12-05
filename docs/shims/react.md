@@ -13,7 +13,7 @@ There are **two entrypoints**:
 npm install @florasync/leaflet-geokit react react-dom
 ```
 
-`react` and `react-dom` are consumer-provided peer dependencies for these wrappers.
+Install matching `react` and `react-dom` versions: 18.3.1 or later in v18, or v19. TypeScript hosts should match their `@types/react` and `@types/react-dom` majors as well. The peers are optional for applications that do not use a React wrapper.
 
 ## Import
 

@@ -1,14 +1,10 @@
 /* global document, window */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { reactConsumer } from "./verify-react-consumer.mjs";
 import { expect } from "@playwright/test";
 
-// Load the real installed peer runtimes, but every GeoKit module comes from the archive.
-const require = createRequire(import.meta.url);
-const peer = (name, path) =>
-  readFileSync(join(dirname(require.resolve(name + "/package.json")), path));
+// Every GeoKit module below comes from the exact candidate archive.
 const seed = {
   type: "FeatureCollection",
   features: [
@@ -26,11 +22,18 @@ const seed = {
   ],
 };
 
-export async function verifyGeocodingShims(browser, read, entries) {
+export async function verifyGeocodingShims(browser, read, entries, archive) {
   const failures = [];
-  for (const shim of ["django", "react", "preact"]) {
+  for (const [shim, major] of [
+    ["django"],
+    ["react", 18],
+    ["react", 19],
+    ["preact"],
+  ]) {
+    const label = major ? `${shim} ${major}` : shim;
     const page = await browser.newPage({ serviceWorkers: "block" });
     try {
+      const chunks = major ? await reactConsumer(archive, major) : null;
       const origin = "https://consumers.invalid";
       const unexpected = [];
       page.on("pageerror", (err) => unexpected.push(err.message));
@@ -42,7 +45,7 @@ export async function verifyGeocodingShims(browser, read, entries) {
           if (pathname === "/")
             return route.fulfill({
               contentType: "text/html",
-              body: `<!doctype html><style>leaflet-geokit {display:block;height:400px}</style><script type="importmap">{"imports":{"react":"/react-module.js","preact":"/preact.mjs","preact/hooks":"/hooks.mjs"}}</script><form><textarea name="geometry"></textarea></form><main></main>`,
+              body: `<!doctype html><style>leaflet-geokit {display:block;height:400px}</style><script type="importmap">{"imports":{"preact":"/preact.mjs","preact/hooks":"/hooks.mjs"}}</script><form><textarea name="geometry"></textarea></form><main></main>`,
             });
           const file = "package/dist" + pathname;
           if (entries.has(file) && pathname.endsWith(".js"))
@@ -50,10 +53,10 @@ export async function verifyGeocodingShims(browser, read, entries) {
               contentType: "text/javascript",
               body: read(file),
             });
-          if (pathname === "/react-module.js")
+          if (chunks?.has(pathname))
             return route.fulfill({
               contentType: "text/javascript",
-              body: "export default window.React; export const {useEffect,useMemo,useRef}=window.React;",
+              body: chunks.get(pathname),
             });
           if (pathname === "/preact.mjs" || pathname === "/hooks.mjs")
             return route.fulfill({
@@ -81,16 +84,11 @@ export async function verifyGeocodingShims(browser, read, entries) {
         return route.abort();
       });
       await page.goto(origin);
-      if (shim === "react") {
-        await page.addScriptTag({
-          content: peer("react", "umd/react.production.min.js").toString(),
-        });
-        await page.addScriptTag({
-          content: peer(
-            "react-dom",
-            "umd/react-dom.production.min.js",
-          ).toString(),
-        });
+      if (major) {
+        const version = await page.evaluate(
+          async () => (await import("/consumer/app.js")).React.version,
+        );
+        assert.equal(Number(version.split(".")[0]), major);
       }
       await page.evaluate(
         ({ shim, seed }) => {
@@ -128,14 +126,15 @@ export async function verifyGeocodingShims(browser, read, entries) {
               initDjangoGeokit("textarea", { elementAttributes: attrs });
             } else {
               const react = shim === "react";
-              const runtime = react ? window.React : await import("preact");
+              const host = react ? await import("/consumer/app.js") : null;
+              const runtime = react ? host.React : await import("preact");
               const { useState } = react
                 ? runtime
                 : await import("preact/hooks");
               const h = react ? runtime.createElement : runtime.h;
-              const { default: MapWidget } = await import(
-                `/${shim}-bundled/index.js`
-              );
+              const MapWidget = react
+                ? host.MapWidget
+                : (await import("/preact-bundled/index.js")).default;
               const App = () => {
                 const [text, setText] = useState(initialGeoJSONText);
                 const [geo, setGeo] = useState(seed);
@@ -163,7 +162,7 @@ export async function verifyGeocodingShims(browser, read, entries) {
                 );
               };
               const root = document.querySelector("main");
-              if (react) window.ReactDOM.createRoot(root).render(h(App));
+              if (react) host.createRoot(root).render(h(App));
               else runtime.render(h(App), root);
             }
           })().then(
@@ -358,10 +357,10 @@ export async function verifyGeocodingShims(browser, read, entries) {
       }
       assert.deepEqual(unexpected, []);
       console.log(
-        `Packed ${shim}: retry synchronized once without Save; filtered and colliding batches preserved geometry, credits and bindings.`,
+        `Packed ${label}: retry synchronized once without Save; filtered and colliding batches preserved geometry, credits and bindings.`,
       );
     } catch (error) {
-      failures.push(new Error(shim + ": " + error.message));
+      failures.push(new Error(label + ": " + error.message, { cause: error }));
     } finally {
       await page.close();
     }

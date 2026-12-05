@@ -31,13 +31,14 @@ the installed tsc-alias version adds extensions. Missing relative declaration
 targets fail the build rather than ship unresolved imports.
 
 For a release candidate, use the lockfile and run the full gates, not just the
-focused smoke above. Both GitHub browser jobs use Ubuntu 24.04: the locked
+focused smoke above. CI exercises Node 20 and 24. Type tooling against the lowest supported major (`@types/node@20`), not Node 25: declarations for newer APIs would let tooling compile even when it cannot run on Node 20. Both GitHub browser jobs use Ubuntu 24.04: the locked
 Playwright 1.58.2 cannot install Chromium on Ubuntu 26.04. Update the runner and
 browser together, with the existing screenshot baselines and assertions intact.
 
 ```sh
 npm ci
 npm audit --include=dev --audit-level=low
+npm audit --omit=dev --audit-level=low
 npm run prettier:check && npm run lint
 npm run release:dry  # typecheck, unit coverage, build, pack dry-run, strict packed consumer
 npm run e2e:install
@@ -49,7 +50,9 @@ npm run test:e2e:pmtiles
 [Release Candidate](https://github.com/FloraSync/leaflet-geokit/blob/main/.github/workflows/release-candidate.yml) packs the tested
 `dist/` without rebuilding it. Before upload, `node scripts/verify-browser-package.mjs <candidate.tgz>` loads the core and Django modules directly from those bytes in Chromium, draws markers, and reopens and synchronizes a saved GeoJSON field. This catches bundle-only failures that the Vite dev server and a declaration check cannot see.
 
-`npm run test:geocoding:packed -- <candidate.tgz>` exercises the same archive with intercepted network traffic. It checks lazy loading, submit-only search, centering versus Add, and feature credits after a provider swap, disabling search, merging, and clearing. The Django case reads the submitted `FormData`; React and Preact use installed peer runtimes and read the rendered text and GeoJSON callback state. Each shim also retries an Add after a one-shot ingest hook invalidates its geometry: the failed Add must leave only the seed, and the retry must synchronize exactly one valid result without Save. A batch with a colliding feature ID must leave the original features and credits intact. These checks verify client bindings, not backend persistence.
+`node scripts/verify-preact-peer.mjs <candidate.tgz>` checks strict npm resolution against the packed optional Preact peer: affected interval boundaries must conflict, unaffected hosts must resolve, and a framework-free host must not pull in Preact or React. This checks lockfiles only and never runs the probed framework versions.
+
+`npm run test:geocoding:packed -- <candidate.tgz>` exercises the same archive with intercepted network traffic. It checks lazy loading, submit-only search, centering versus Add, and feature credits after a provider swap, disabling search, merging, and clearing. The Django case reads the submitted `FormData`; React and Preact use real peer runtimes and read the rendered text and GeoJSON callback state. For React, the gate installs the exact tarball into two fresh npm consumers (18.3.1 and the locked v19), with matching DOM and types, strict peer resolution and lifecycle scripts disabled. Both compile strict JSX for the external and bundled entrypoints, then build and run a host that imports its own installed bundled shim and React DOM client in Chromium. The install needs access to the public npm registry or a warm npm cache; browser searches remain offline. Each shim also retries an Add after a one-shot ingest hook invalidates its geometry: the failed Add must leave only the seed, and the retry must synchronize exactly one valid result without Save. A batch with a colliding feature ID must leave the original features and credits intact. These checks verify client bindings, not backend persistence.
 
 A PR run verifies the merge candidate; it cannot
 publish. After merge, use the successful `develop` push run, its promoted SHA

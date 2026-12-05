@@ -40,9 +40,7 @@ them.
 
 ```ts
 type SupportedGeoJSON =
-  | Geometry
-  | Feature<Geometry>
-  | FeatureCollection<Geometry>;
+  Geometry | Feature<Geometry> | FeatureCollection<Geometry>;
 
 function bufferGeoJSON(
   input: SupportedGeoJSON,

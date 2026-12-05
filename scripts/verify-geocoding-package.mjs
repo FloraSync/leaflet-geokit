@@ -296,7 +296,7 @@ async function verifyComponent() {
 try {
   const checks = await Promise.allSettled([
     verifyComponent(),
-    verifyGeocodingShims(browser, read, entries),
+    verifyGeocodingShims(browser, read, entries, archive),
   ]);
   const errors = checks
     .filter((c) => c.status === "rejected")

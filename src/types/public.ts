@@ -229,18 +229,10 @@ export type ToolButtonConfig = Partial<
 >;
 
 export type ToolToolbarPosition =
-  | "topleft"
-  | "topright"
-  | "bottomleft"
-  | "bottomright"
-  | ToolToolbarZone;
+  "topleft" | "topright" | "bottomleft" | "bottomright" | ToolToolbarZone;
 
 export type ToolToolbarZone =
-  | "top-start"
-  | "top-end"
-  | "bottom-start"
-  | "bottom-end"
-  | "center-end";
+  "top-start" | "top-end" | "bottom-start" | "bottom-end" | "center-end";
 
 export interface ToolToolbarPlacement {
   position?: ToolToolbarPosition;

@@ -52,8 +52,7 @@ export function createLogger(
         const prefix = `[${nowISO()}][${name}][${lvl.toUpperCase()}]`;
         // Route to appropriate console method if exists, otherwise fallback to console.log
         const method = (sink as any)[lvl] as
-          | ((...args: unknown[]) => void)
-          | undefined;
+          ((...args: unknown[]) => void) | undefined;
         if (typeof method === "function") {
           method(prefix, ...args);
         } else {
