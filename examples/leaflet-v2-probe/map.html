@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'"
+  />
+  <title>Leaflet constructor probe</title>
+  <style>
+    body {
+      margin: 0;
+      font: 1rem system-ui;
+    }
+    #map {
+      height: 280px;
+    }
+  </style>
+  <p>Leaflet <strong id="version"></strong> · <output></output></p>
+  <div id="map" aria-label="Fixture map"></div>
+  <script type="module">
+    // Load only the selected distribution. Both versions support this constructor subset.
+    const control = new URLSearchParams(location.search).get("engine") === "v1";
+    const base = `./node_modules/${control ? "leaflet" : "leaflet-v2"}/dist/`;
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = `${base}leaflet.css`;
+    document.head.append(link);
+    const { Map, GeoJSON, TileLayer, version } = await import(
+      base + (control ? "leaflet-src.esm.js" : "leaflet.js")
+    );
+    const map = new Map("map").setView([0, 0], 4);
+    new TileLayer("./tile.svg?z={z}&x={x}&y={y}", {
+      maxZoom: 18,
+      attribution: "Local fixture",
+    }).addTo(map);
+    new GeoJSON({
+      type: "Polygon",
+      coordinates: [
+        [
+          [-3, -2],
+          [3, -2],
+          [3, 2],
+          [-3, 2],
+          [-3, -2],
+        ],
+      ],
+    }).addTo(map);
+    document.querySelector("#version").textContent = version;
+    const showZoom = () => {
+      document.querySelector("output").textContent = `Zoom: ${map.getZoom()}`;
+    };
+    map.on("zoomend", showZoom);
+    showZoom();
+  </script>
+</html>
