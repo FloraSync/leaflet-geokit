@@ -95,8 +95,7 @@ function collapseExpandedFeatureGroup(
   const first = sorted[0]!.feature;
   const properties = buildCollapsedProperties(baseId, first.properties);
   const sources = first.properties?.[SOURCE_KEY] as
-    | ExpansionSource[]
-    | undefined;
+    ExpansionSource[] | undefined;
   const source = Array.isArray(sources)
     ? sources[sources.length - 1]
     : undefined;

@@ -115,6 +115,14 @@ test.describe("Dev harness tool parity smoke", () => {
       page,
     }) => {
       test.setTimeout(90_000);
+      // Tool parity tests exercise the map, not a public tile service. A failed
+      // tile can otherwise replace the readiness event before the first assertion.
+      await page.route("https://*.tile.openstreetmap.org/**", (route) =>
+        route.fulfill({
+          contentType: "image/svg+xml",
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"/>',
+        }),
+      );
       await page.goto(harnessPage.path);
 
       const map = page.locator("leaflet-geokit").first();

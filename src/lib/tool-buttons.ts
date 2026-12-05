@@ -168,7 +168,7 @@ export function setActiveToolbarTool(
     .forEach((button) => {
       const active = Boolean(
         tool &&
-          button.dataset.geokitTool === TOOL_BUTTON_TARGETS[tool].dataTool,
+        button.dataset.geokitTool === TOOL_BUTTON_TARGETS[tool].dataTool,
       );
       const modeTools = [
         "polygon",

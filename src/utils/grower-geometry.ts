@@ -28,9 +28,7 @@ import { computePreciseDistance } from "./geodesic";
 import { validateGeoJSON } from "./geojson-pipeline";
 
 export type SupportedGeoJSON =
-  | Geometry
-  | Feature<Geometry>
-  | FeatureCollection<Geometry>;
+  Geometry | Feature<Geometry> | FeatureCollection<Geometry>;
 
 export type GrowerGeometryErrorCode =
   | "invalid-input"
@@ -47,20 +45,13 @@ export interface GrowerGeometryError {
 }
 
 export type GrowerGeometryResult<T> =
-  | { ok: true; value: T }
-  | { ok: false; error: GrowerGeometryError };
+  { ok: true; value: T } | { ok: false; error: GrowerGeometryError };
 
 export type BufferedGeoJSON =
-  | Feature<Polygon | MultiPolygon>
-  | FeatureCollection<Polygon | MultiPolygon>;
+  Feature<Polygon | MultiPolygon> | FeatureCollection<Polygon | MultiPolygon>;
 
 export type SplitterGeometry =
-  | Point
-  | MultiPoint
-  | LineString
-  | MultiLineString
-  | Polygon
-  | MultiPolygon;
+  Point | MultiPoint | LineString | MultiLineString | Polygon | MultiPolygon;
 
 export interface BufferGeoJSONOptions {
   /** Polygonization resolution per quadrant. */

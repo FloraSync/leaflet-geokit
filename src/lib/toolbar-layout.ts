@@ -29,8 +29,8 @@ export function toolbarZone(position: string = "topright"): ToolToolbarZone {
 export function usesToolbarLayout(group: ToolToolbarGroupConfig): boolean {
   return Boolean(
     group.preset ||
-      group.responsive ||
-      zones.includes(group.position as ToolToolbarZone),
+    group.responsive ||
+    zones.includes(group.position as ToolToolbarZone),
   );
 }
 

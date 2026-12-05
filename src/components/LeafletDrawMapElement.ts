@@ -186,8 +186,7 @@ export class LeafletDrawMapElement
 
   private _externalToolDeactivateListener = (event: Event): void => {
     const detail = (event as CustomEvent).detail as
-      | ToolTriggerOptions
-      | undefined;
+      ToolTriggerOptions | undefined;
 
     void this.deactivateTool({
       source: detail?.source ?? "event",
@@ -199,8 +198,7 @@ export class LeafletDrawMapElement
   private _externalToolCommandListener = (event: Event): void => {
     if (this._internalToolEvents.has(event)) return;
     const detail = (event as CustomEvent).detail as
-      | ToolCommandEventDetail
-      | undefined;
+      ToolCommandEventDetail | undefined;
     if (!detail?.tool) return;
 
     const source = detail.source ?? "event";

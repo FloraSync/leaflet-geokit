@@ -898,9 +898,7 @@ console.log("Imported features with IDs:", ids);
 ```javascript
 await map.loadGeoJSON({
   type: "FeatureCollection",
-  features: [
-    /* ... */
-  ],
+  features: [/* ... */],
 });
 ```
 
@@ -936,9 +934,7 @@ await map.clearLayers();
 await map.updateFeature(featureId, {
   type: "Feature",
   properties: { name: "Updated" },
-  geometry: {
-    /* ... */
-  },
+  geometry: {/* ... */},
 });
 ```
 
@@ -1451,7 +1447,7 @@ See full Preact shim docs: [docs/shims/preact.md](docs/shims/preact.md)
 
 Use the React wrappers when you want component-level integration in React apps. These wrappers provide a first-class React experience for the web component.
 
-- **Runtime dependency model**: React/ReactDOM are consumer-provided (peer dependencies), so wrapper bundles stay thin.
+- **Runtime dependency model**: React/ReactDOM are matching, consumer-provided optional peers (18.3.1 or later in v18, or v19), so wrapper bundles stay thin.
 - **Shim docs**: [docs/shims/react.md](docs/shims/react.md)
 - **Entrypoints**: [src/react/index.tsx](src/react/index.tsx), [src/react-bundled/index.tsx](src/react-bundled/index.tsx)
 
