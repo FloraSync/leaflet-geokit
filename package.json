@@ -150,7 +150,7 @@
   },
   "peerDependencies": {
     "@maplibre/maplibre-gl-leaflet": "^0.1.4",
-    "maplibre-gl": "^5.24.0",
+    "maplibre-gl": "^5.24.1",
     "pmtiles": "^4.5.0",
     "preact": "^10.24.0",
     "react": "^18.3.1",
@@ -192,14 +192,14 @@
     "@types/react-dom": "^18.3.1",
     "@typescript-eslint/eslint-plugin": "^8.56.0",
     "@typescript-eslint/parser": "^8.56.0",
-    "@vitest/coverage-v8": "^4.0.18",
+    "@vitest/coverage-v8": "^4.1.12",
     "baseline-browser-mapping": "^2.9.17",
     "eslint": "^10.0.0",
     "globals": "^17.3.0",
-    "happy-dom": "^20.6.3",
+    "happy-dom": "^21.0.4",
     "husky": "^9.1.7",
     "lint-staged": "^16.4.0",
-    "maplibre-gl": "5.24.0",
+    "maplibre-gl": "5.24.1",
     "pmtiles": "4.5.0",
     "preact": "^10.28.3",
     "prettier": "^3.3.2",
@@ -208,8 +208,8 @@
     "rollup-plugin-visualizer": "^6.0.5",
     "tsc-alias": "^1.8.17",
     "typescript": "^5.5.4",
-    "vite": "^7.1.4",
-    "vitest": "^4.0.18"
+    "vite": "^7.3.7",
+    "vitest": "^4.1.12"
   },
   "lint-staged": {
     "*.{ts,tsx,js,jsx}": [
@@ -221,6 +221,6 @@
     ]
   },
   "overrides": {
-    "minimatch": "^10.2.1"
+    "minimatch": "^11.0.8"
   }
 }
