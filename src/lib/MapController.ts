@@ -27,6 +27,11 @@ import type {
 } from "@src/types/public";
 import type { ErrorEventDetail } from "@src/types/events";
 import { createLogger, type Logger } from "@src/utils/logger";
+import {
+  bindFeatureCredits,
+  featureCredits,
+  CREDIT_KEY,
+} from "./feature-credits";
 import { FeatureStore } from "@src/lib/FeatureStore";
 import { LayerRegistry } from "@src/lib/LayerRegistry";
 import { openLayerStylePanel } from "@src/lib/layer-style-panel";
@@ -1581,6 +1586,12 @@ export class MapController {
     // Merge the polygons
     const mergedFeature = mergePolygons(polygonFeatures, options?.properties);
     if (!mergedFeature) return null;
+    const credits = featureCredits([...polygonFeatures, mergedFeature]);
+    if (credits.length)
+      mergedFeature.properties = {
+        ...mergedFeature.properties,
+        [CREDIT_KEY]: credits,
+      };
 
     // Get IDs of original polygons to remove - extract from feature.id
     const idsToRemove: string[] = [];
@@ -1729,6 +1740,7 @@ export class MapController {
           ? this.L.marker(latlng, { icon: this.markerIcon })
           : this.L.marker(latlng),
       onEachFeature: (feature, layer) => {
+        bindFeatureCredits(feature, layer, this.map?.attributionControl);
         const id = normalizeId(feature as Feature);
         if (id) {
           (layer as any)._fid = id;

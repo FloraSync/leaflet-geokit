@@ -593,11 +593,14 @@ export class LeafletDrawMapElement
 
   attributeChangedCallback(
     name: string,
-    _old: string | null,
+    oldValue: string | null,
     value: string | null,
   ): void {
+    // Frameworks may reapply the same attributes while rendering a change callback.
+    // Do not reinitialize the map (and reload its initial value) for a no-op.
+    if (value === oldValue) return;
     if (name === "geocoding" || name.startsWith("geocoding-")) {
-      if (value !== _old) this._syncGeocoding();
+      this._syncGeocoding();
       return;
     }
     this._logger.debug("attributeChanged", { name, value });

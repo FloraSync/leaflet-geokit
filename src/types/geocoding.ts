@@ -31,6 +31,10 @@ export interface GeocodingStartDetail {
 export interface GeocodingResultsDetail extends GeocodingStartDetail {
   results: GeocodingResult[];
 }
+/** Emitted only after an explicit Add appended one or more features. */
+export interface GeocodingAddedDetail {
+  featureIds: string[];
+}
 export interface GeocodingErrorDetail {
   query?: string;
   code: "configuration" | "search" | "center" | "add" | "load";

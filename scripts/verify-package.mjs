@@ -97,13 +97,14 @@ createPMTilesBasemapAdapter({
 });
 `;
   const geocodingConsumer = `
-import type { GeocodingResultsDetail, LeafletDrawMapElementAPI } from "@florasync/leaflet-geokit";
+import type { GeocodingAddedDetail, GeocodingResultsDetail, LeafletDrawMapElementAPI } from "@florasync/leaflet-geokit";
 import { createNominatimProvider } from "@florasync/leaflet-geokit/geocoding";
 declare const map: LeafletDrawMapElementAPI;
 map.geocodingProvider = createNominatimProvider({ endpoint: "/search" });
 map.geocodingProvider = { attribution: "Fixture", async search(query, { signal }) {
   return signal.aborted ? [] : [{ label: query, latitude: 0, longitude: 1 }];
 } };
+const addedIds = (event: CustomEvent<GeocodingAddedDetail>): string[] => event.detail.featureIds;
 const onResults = (event: CustomEvent<GeocodingResultsDetail>) => event.detail.results[0]?.geometry;
 // @ts-expect-error The adapter never defaults to a public endpoint.
 createNominatimProvider({});

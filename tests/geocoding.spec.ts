@@ -76,8 +76,11 @@ it("renders only valid custom rows; detached events cannot change the selection 
   expect(search).toHaveBeenCalledWith("farm", {
     signal: expect.any(AbortSignal),
   });
+  const added = vi.fn();
+  el.addEventListener("leaflet-geokit:geocoding-added", added);
   const result = root.querySelector<HTMLButtonElement>("li button")!;
   result.click();
+  expect(added).not.toHaveBeenCalled();
   expect(el.latitude).toBe(39);
   expect((await el.getGeoJSON()).features).toEqual([]);
   const add = Array.from(root.querySelectorAll("button")).find(
@@ -89,6 +92,10 @@ it("renders only valid custom rows; detached events cannot change the selection 
     expect((await el.getGeoJSON()).features.map((x) => x.geometry)).toEqual([
       match.geometry,
     ]),
+  );
+  await vi.waitFor(() => expect(added).toHaveBeenCalledTimes(1));
+  expect(added.mock.calls[0][0].detail.featureIds).toEqual(
+    (await el.getGeoJSON()).features.map((f) => f.id),
   );
 });
 
@@ -168,6 +175,8 @@ it("disconnect aborts immediately; a same-turn reconnect remounts exactly one wo
 
 it("a failed Add can be retried after reselecting the result while it was pending", async () => {
   const el = await mount();
+  const added = vi.fn();
+  el.addEventListener("leaflet-geokit:geocoding-added", added);
   let reject!: () => void;
   vi.spyOn(el, "addFeatures").mockImplementation(
     () => new Promise((_, rej) => (reject = rej)),
@@ -193,6 +202,7 @@ it("a failed Add can be retried after reselecting the result while it was pendin
   expect(action().disabled).toBe(true);
   reject();
   await vi.waitFor(() => expect(action().disabled).toBe(false));
+  expect(added).not.toHaveBeenCalled();
 });
 
 it("a late Add completion cannot change the UI for the edited query", async () => {
@@ -253,6 +263,43 @@ it.each([true, false])(
     expect(panel.textContent).not.toContain("Add to map");
   },
 );
+
+it("publishes a completed Add after a query edit without overwriting the new UI", async () => {
+  const el = await mount();
+  el.geocodingProvider = {
+    attribution: "Catalog",
+    search: async () => [match],
+  };
+  el.setAttribute("geocoding", "");
+  el.setAttribute("geocoding-ingest", "");
+  const f = await form(el),
+    panel = f.parentElement!;
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const append = el.addFeatures.bind(el);
+  vi.spyOn(el, "addFeatures").mockImplementation(async (fc) => {
+    const ids = await append(fc);
+    await pending;
+    return ids;
+  });
+  const added = vi.fn();
+  el.addEventListener("leaflet-geokit:geocoding-added", added);
+  submit(f, "first");
+  await vi.waitFor(() => expect(panel.querySelector("li button")).toBeTruthy());
+  panel.querySelector<HTMLButtonElement>("li button")!.click();
+  Array.from(panel.querySelectorAll("button"))
+    .find((b) => b.textContent === "Add to map")!
+    .click();
+  const input = f.querySelector("input")!;
+  input.value = "next";
+  input.dispatchEvent(new Event("input"));
+  expect(added).not.toHaveBeenCalled();
+  release();
+  await vi.waitFor(() => expect(added).toHaveBeenCalledTimes(1));
+  expect(panel.querySelector("[role=status]")?.textContent).toBe("");
+});
 
 it("never submits on config errors, blank input or a start listener disabling search", async () => {
   const el = await mount(),

@@ -4,6 +4,8 @@ import { posix } from "node:path";
 import { execFileSync } from "node:child_process";
 import { chromium, expect } from "@playwright/test";
 
+import { verifyGeocodingShims } from "./verify-geocoding-shims.mjs";
+
 const archive = process.argv[2];
 assert.ok(
   archive,
@@ -30,7 +32,7 @@ const geometry = {
   ],
 };
 const browser = await chromium.launch();
-try {
+async function verifyComponent() {
   for (const format of ["es", "umd"]) {
     const page = await browser.newPage({ serviceWorkers: "block" });
     const scripts = [],
@@ -44,7 +46,7 @@ try {
         if (pathname === "/")
           return route.fulfill({
             contentType: "text/html",
-            body: `<!doctype html><leaflet-geokit style="display:block;height:450px" tile-url="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256'/%3E" log-level="silent" zoom="13"></leaflet-geokit><script>document.querySelector("leaflet-geokit").geocodingProvider = null</script><script ${format === "es" ? 'type="module"' : ""} src="/assets/leaflet-geokit.${format}.js"></script>`,
+            body: `<!doctype html><leaflet-geokit style="display:block;height:450px" tile-url="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256'/%3E" tile-attribution="Fixture tiles" log-level="silent" zoom="13"></leaflet-geokit><script>document.querySelector("leaflet-geokit").geocodingProvider = null</script><script ${format === "es" ? 'type="module"' : ""} src="/assets/leaflet-geokit.${format}.js"></script>`,
           });
         if (pathname.startsWith("/assets/") && pathname.endsWith(".js")) {
           const name = "package/dist/" + pathname.slice("/assets/".length);
@@ -178,8 +180,80 @@ try {
       .toEqual([before[0].geometry, geometry]);
     await expect(map).toHaveAttribute("data-saves", "0");
     await expect(map).toHaveAttribute("data-ingests", "1");
+    const credits = map.locator(".leaflet-control-attribution");
+    const osmCredit = credits.getByRole("link", {
+      name: "© OpenStreetMap contributors",
+    });
+    await expect(credits).toContainText("Fixture tiles");
+    await map.evaluate((el, geometry) => {
+      el.geocodingProvider = {
+        attribution: "Survey",
+        attributionUrl: "https://survey.invalid/license",
+        search: async () => [
+          { label: "Survey parcel", latitude: 39, longitude: -104, geometry },
+        ],
+      };
+    }, geometry);
+    await expect(map.locator(".geokit-geocoding small")).toHaveText("Survey");
+    await expect(osmCredit).toBeVisible();
+    await expect(osmCredit).toHaveAttribute(
+      "href",
+      "https://www.openstreetmap.org/copyright",
+    );
+    const surveyCredit = credits.getByRole("link", { name: "Survey" });
+    await expect(surveyCredit).toHaveCount(0);
+    await field.fill("survey");
+    await field.press("Enter");
+    await page.getByRole("button", { name: "Survey parcel" }).click();
+    await expect(surveyCredit).toHaveCount(0);
+    await add.click();
+    await expect(surveyCredit).toHaveAttribute(
+      "href",
+      "https://survey.invalid/license",
+    );
     await map.evaluate((el) => el.removeAttribute("geocoding"));
     await expect(field).toHaveCount(0);
+    await expect(osmCredit).toBeVisible();
+    await expect(surveyCredit).toBeVisible();
+    // Save unmerged provenance for an independent export/reload and replacement check.
+    const snapshot = await map.evaluate((el) => el.exportGeoJSON());
+    const exported = await map.evaluate(async (el) => {
+      await el.mergePolygons({ properties: { name: "Merged" } });
+      return el.exportGeoJSON();
+    });
+    const merged = exported.features.filter(
+      (f) => f.properties.name === "Merged",
+    );
+    assert.ok(merged.length);
+    assert.ok(merged.every((f) => f.properties["geokit:credits"].length === 2));
+    await expect(osmCredit).toHaveCount(1);
+    await expect(surveyCredit).toHaveCount(1);
+    await map.evaluate((el) => el.clearLayers());
+    await expect(surveyCredit).toHaveCount(0);
+    await expect(osmCredit).toHaveCount(0);
+    await expect(credits).toContainText("Fixture tiles");
+    await map.evaluate((el, fc) => el.loadGeoJSON(fc), snapshot);
+    await expect(osmCredit).toBeVisible();
+    await expect(surveyCredit).toBeVisible();
+    const surveyId = snapshot.features.find(
+      (f) => f.properties.name === "Survey parcel",
+    ).id;
+    await map.evaluate((el, id) => el.removeFeature(id), surveyId);
+    await expect(surveyCredit).toHaveCount(0);
+    await expect(osmCredit).toBeVisible();
+    const osmFeature = snapshot.features.find(
+      (f) => f.properties.name === label,
+    );
+    await map.evaluate(
+      (el, f) =>
+        el.addFeatures({
+          type: "FeatureCollection",
+          features: [{ ...f, properties: { name: "Independent replacement" } }],
+        }),
+      osmFeature,
+    );
+    await expect(osmCredit).toHaveCount(0);
+    await expect(credits).toContainText("Fixture tiles");
     assert.deepEqual(queries, [
       ["/proxy/search", "lot & unit"],
       ["/replacement", "second"],
@@ -188,7 +262,7 @@ try {
     assert.ok(scripts.length > 1);
     await page.close();
     console.log(
-      `${format}: packed lazy control, keyboard search, map center, explicit geometry add, endpoint swap; ${queries.length} fixture searches, no external traffic.`,
+      `${format}: packed lazy control, keyboard search, map center, explicit geometry add, endpoint swap, independent credits across provider swap/disable/merge/clear/reload/removal/replacement; ${queries.length} fixture searches, no external traffic.`,
     );
   }
   const checked = [];
@@ -218,6 +292,17 @@ try {
   console.log(
     `${checked.length} packed component bundles: isolated geocoding, all dynamic targets present.`,
   );
+}
+try {
+  const checks = await Promise.allSettled([
+    verifyComponent(),
+    verifyGeocodingShims(browser, read, entries),
+  ]);
+  const errors = checks
+    .filter((c) => c.status === "rejected")
+    .map((c) => c.reason);
+  if (errors.length)
+    throw new AggregateError(errors, "Packed geocoding regressions");
 } finally {
   await browser.close();
 }

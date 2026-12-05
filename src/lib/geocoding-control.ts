@@ -1,5 +1,6 @@
 import type { LeafletDrawMapElementAPI } from "../types/public";
 import type {
+  GeocodingAddedDetail,
   GeocodingErrorDetail,
   GeocodingProvider,
   GeocodingResult,
@@ -7,6 +8,7 @@ import type {
   GeocodingStartDetail,
 } from "../types/geocoding";
 import { createNominatimProvider, normalizeResult } from "../geocoding";
+import { CREDIT_KEY } from "./feature-credits";
 import { GeoKitEvent } from "../types/events";
 
 type Host = HTMLElement &
@@ -84,9 +86,11 @@ export function mountGeocoding(host: Host, lifetime: AbortSignal): void {
     );
   };
   let provider: GeocodingProvider;
+  let source: { text: string; url?: string };
   try {
     provider = configuredProvider(host);
-    credit.textContent = provider.attribution;
+    source = { text: provider.attribution };
+    credit.textContent = source.text;
     if (provider.attributionUrl) {
       const url = new URL(provider.attributionUrl);
       if (
@@ -96,6 +100,7 @@ export function mountGeocoding(host: Host, lifetime: AbortSignal): void {
       )
         throw new Error("Invalid attribution URL");
       const link = document.createElement("a");
+      source.url = url.href;
       link.href = url.href;
       link.textContent = provider.attribution;
       credit.replaceChildren(link);
@@ -126,19 +131,27 @@ export function mountGeocoding(host: Host, lifetime: AbortSignal): void {
       if (!current() || action.disabled) return;
       action.disabled = true;
       try {
-        await host.addFeatures({
+        const featureIds = await host.addFeatures({
           type: "FeatureCollection",
           features: [
             {
               type: "Feature",
               properties: {
                 name: result.label,
-                attribution: provider.attribution,
+                attribution: source.text,
+                [CREDIT_KEY]: [{ ...source }],
               },
               geometry: structuredClone(geometry),
             },
           ],
         });
+        if (!featureIds.length) throw new Error("No features added");
+        // A completed write belongs to the host, even if the search panel has changed.
+        host.dispatchEvent(
+          new CustomEvent(GeoKitEvent.GeocodingAdded, {
+            detail: { featureIds } satisfies GeocodingAddedDetail,
+          }),
+        );
         if (current()) status.textContent = "Added to map.";
       } catch {
         action.disabled = false;
