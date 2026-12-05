@@ -99,7 +99,7 @@ export interface MapControllerCallbacks {
   onToolEvent?: (
     eventName: ToolLifecycleEventName,
     detail: ToolEventDetail,
-  ) => void;
+  ) => EventTarget | void;
   onSaved?: (detail: {
     geoJSON: FeatureCollection;
     featureCount: number;
@@ -246,6 +246,7 @@ export class MapController {
   private emitToolEvent(
     eventName: IntegratedToolEventName,
     detail: unknown,
+    notifiedTarget?: EventTarget | void,
   ): void {
     try {
       this.options.toolHooks?.[eventName]?.(detail);
@@ -262,7 +263,12 @@ export class MapController {
         return;
       }
 
-      if (typeof emitter.dispatchEvent === "function") {
+      // A lifecycle command already dispatched on this target is also an input.
+      // Mirroring it back would execute the same command a second time.
+      if (
+        emitter !== notifiedTarget &&
+        typeof emitter.dispatchEvent === "function"
+      ) {
         emitter.dispatchEvent(
           new CustomEvent(eventName, {
             detail,
@@ -409,8 +415,11 @@ export class MapController {
         outcome === "failed",
       );
     }
-    this.options.callbacks?.onToolEvent?.(eventName, detail);
-    this.emitToolEvent(eventName, detail);
+    const notifiedTarget = this.options.callbacks?.onToolEvent?.(
+      eventName,
+      detail,
+    );
+    this.emitToolEvent(eventName, detail, notifiedTarget);
     this.notifyToolCapabilities();
     return detail;
   }

@@ -382,6 +382,7 @@ export class LeafletDrawMapElement
         },
         onToolEvent: (eventName, detail) => {
           this._emitToolLifecycleEvent(eventName, detail);
+          return this;
         },
         onLayerEvent: (eventName, detail) => {
           this.dispatchEvent(
