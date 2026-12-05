@@ -481,7 +481,9 @@ describe("correlated public tool lifecycle", () => {
         element.addEventListener(name, () => seen.push(name));
         emitter.addEventListener(name, () => mirrored.push(name));
       }
-      element.addEventListener("leaflet-draw:export", () => seen.push("export"));
+      element.addEventListener("leaflet-draw:export", () =>
+        seen.push("export"),
+      );
       element.toolEventEmitter = emitter;
       element.toolHooks = { "tool:save": () => seen.push("hook:save") };
       expect(await element.activateTool("save")).toBe(true);
