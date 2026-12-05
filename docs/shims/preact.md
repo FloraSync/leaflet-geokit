@@ -10,10 +10,10 @@ There are **two entrypoints**:
 ## Install
 
 ```bash
-npm install @florasync/leaflet-geokit preact
+npm install @florasync/leaflet-geokit 'preact@^10.29.8'
 ```
 
-`preact` is a consumer-provided peer dependency for these wrappers.
+Only the Preact wrappers need `preact`; other consumers can omit it. Existing hosts can keep stable Preact 10 releases starting at 10.24.0, except **10.26.5–10.26.9**, **10.27.0–10.27.2**, and **10.28.0–10.28.1** ([GHSA-36hm-qxxp-pg3m](https://github.com/advisories/GHSA-36hm-qxxp-pg3m)). If your host pins one of those versions, update it before installing GeoKit.
 
 ## Import
 

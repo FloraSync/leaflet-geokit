@@ -3,7 +3,8 @@
 ## 0.12.0 - 2026-12-05
 
 - Add opt-in place search to `<leaflet-geokit>`. The host supplies a provider or Nominatim-compatible endpoint. Selecting a result centers the map; only the separate **Add to map** action imports geometry. No search request is sent on load or while typing.
-- Support React 19 alongside React 18.3.1 for both optional React wrappers. The development runtime and types now use React 19; the Preact wrappers remain on v10.
+- Support React 19 alongside React 18.3.1 for both optional React wrappers. The development runtime and types now use React 19.
+- Keep Preact optional and exclude only the Preact 10 releases affected by [GHSA-36hm-qxxp-pg3m](https://github.com/advisories/GHSA-36hm-qxxp-pg3m) from the [wrapper peer range](docs/shims/preact.md#install).
 
 ## 0.11.1 - 2026-12-04
 
