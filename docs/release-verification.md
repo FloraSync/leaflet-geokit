@@ -47,7 +47,9 @@ npm run test:e2e:pmtiles
 ```
 
 [Release Candidate](https://github.com/FloraSync/leaflet-geokit/blob/main/.github/workflows/release-candidate.yml) packs the tested
-`dist/` without rebuilding it. A PR run verifies the merge candidate; it cannot
+`dist/` without rebuilding it. Before upload, `node scripts/verify-browser-package.mjs <candidate.tgz>` loads the core and Django modules directly from those bytes in Chromium, draws markers, and reopens and synchronizes a saved GeoJSON field. This catches bundle-only failures that the Vite dev server and a declaration check cannot see.
+
+A PR run verifies the merge candidate; it cannot
 publish. After merge, use the successful `develop` push run, its promoted SHA
 and its tarball SHA-256 for [manual publication](https://github.com/FloraSync/leaflet-geokit/blob/main/.github/workflows/npm-publish.yml).
 
