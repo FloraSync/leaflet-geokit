@@ -10,7 +10,7 @@ The tests use unmodified distribution bytes for Leaflet, Leaflet.Draw 1.0.4, lea
 
 ## Reproduce
 
-From the repository root, with Node 20+, npm, and locally installed Google Chrome:
+From the repository root, with Node 22+, npm, and locally installed Google Chrome (the probe's lockfile includes a dependency that requires Node 22 or newer):
 
 ```sh
 cd examples/leaflet-v2-probe
