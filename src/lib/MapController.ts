@@ -99,7 +99,7 @@ export interface MapControllerCallbacks {
   onToolEvent?: (
     eventName: ToolLifecycleEventName,
     detail: ToolEventDetail,
-  ) => EventTarget | void;
+  ) => void;
   onSaved?: (detail: {
     geoJSON: FeatureCollection;
     featureCount: number;
@@ -121,6 +121,8 @@ export interface MapControllerOptions {
   toolHooks?: IntegratedToolHooks;
   /** Optional event emitter for integrated tool lifecycle/events. */
   toolEventEmitter?: IntegratedToolEventEmitter;
+  /** The host element already dispatches canonical lifecycle events here. */
+  lifecycleEventTarget?: EventTarget;
   /** Optional normalized marker icon override. */
   markerIconConfig?: NormalizedMarkerIconConfig | null;
   /** Optional draw/ruler toolbar button customization. */
@@ -246,7 +248,7 @@ export class MapController {
   private emitToolEvent(
     eventName: IntegratedToolEventName,
     detail: unknown,
-    notifiedTarget?: EventTarget | void,
+    notifiedTarget?: EventTarget,
   ): void {
     try {
       this.options.toolHooks?.[eventName]?.(detail);
@@ -415,11 +417,8 @@ export class MapController {
         outcome === "failed",
       );
     }
-    const notifiedTarget = this.options.callbacks?.onToolEvent?.(
-      eventName,
-      detail,
-    );
-    this.emitToolEvent(eventName, detail, notifiedTarget);
+    this.options.callbacks?.onToolEvent?.(eventName, detail);
+    this.emitToolEvent(eventName, detail, this.options.lifecycleEventTarget);
     this.notifyToolCapabilities();
     return detail;
   }

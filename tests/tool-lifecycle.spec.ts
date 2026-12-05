@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { Feature } from "geojson";
-import { MapController } from "@src/lib/MapController";
+import {
+  MapController,
+  type MapControllerCallbacks,
+} from "@src/lib/MapController";
 import type {
   LeafletDrawMapElementAPI,
   ToolButtonName,
@@ -70,7 +73,7 @@ class FakeFeatureGroup {
   }
 }
 
-function createController() {
+function createController(onToolEvent?: MapControllerCallbacks["onToolEvent"]) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const events: RecordedEvent[] = [];
@@ -95,9 +98,8 @@ function createController() {
       ruler: true,
     },
     callbacks: {
-      onToolEvent(name, detail) {
-        events.push({ name, detail });
-      },
+      onToolEvent:
+        onToolEvent ?? ((name, detail) => events.push({ name, detail })),
     },
   });
   const handlers = Object.fromEntries(
@@ -450,40 +452,60 @@ describe("correlated public tool lifecycle", () => {
     expect(new Set(events.map((event) => event.detail.commandId)).size).toBe(1);
   });
 
-  it("does not replay a save when the element is its own EventTarget emitter", async () => {
-    const element = document.createElement("leaflet-geokit") as HTMLElement &
-      LeafletDrawMapElementAPI;
-    element.setAttribute(
-      "tile-url",
-      "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>",
-    );
-    const ready = new Promise((resolve) =>
-      element.addEventListener("leaflet-draw:ready", resolve, { once: true }),
-    );
-    document.body.appendChild(element);
-    await ready;
+  it.each(["element itself", "separate EventTarget"] as const)(
+    "delivers a single save with the %s as emitter",
+    async (destination) => {
+      const element = document.createElement("leaflet-geokit") as HTMLElement &
+        LeafletDrawMapElementAPI;
+      element.setAttribute(
+        "tile-url",
+        "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>",
+      );
+      const ready = new Promise((resolve) =>
+        element.addEventListener("leaflet-draw:ready", resolve, { once: true }),
+      );
+      document.body.appendChild(element);
+      await ready;
 
-    const seen: string[] = [];
-    for (const name of [
-      "leaflet-geokit:tool-command",
-      "leaflet-geokit:tool-commanded",
-      "leaflet-draw:export",
-      "tool:save",
-      "leaflet-geokit:tool-completed",
-    ]) {
-      element.addEventListener(name, () => seen.push(name));
-    }
-    element.toolEventEmitter = element;
-    element.toolHooks = { "tool:save": () => seen.push("hook:save") };
-    expect(await element.activateTool("save")).toBe(true);
-    expect(seen).toEqual([
-      "leaflet-geokit:tool-command",
-      "leaflet-geokit:tool-commanded",
-      "leaflet-draw:export",
-      "hook:save",
-      "tool:save",
-      "leaflet-geokit:tool-completed",
-    ]);
+      const emitter =
+        destination === "element itself" ? element : new EventTarget();
+      const toolEvents = [
+        "leaflet-geokit:tool-command",
+        "leaflet-geokit:tool-commanded",
+        "tool:save",
+        "leaflet-geokit:tool-completed",
+      ];
+      const seen: string[] = [];
+      const mirrored: string[] = [];
+      for (const name of toolEvents) {
+        element.addEventListener(name, () => seen.push(name));
+        emitter.addEventListener(name, () => mirrored.push(name));
+      }
+      element.addEventListener("leaflet-draw:export", () => seen.push("export"));
+      element.toolEventEmitter = emitter;
+      element.toolHooks = { "tool:save": () => seen.push("hook:save") };
+      expect(await element.activateTool("save")).toBe(true);
+      expect(seen).toEqual([
+        "leaflet-geokit:tool-command",
+        "leaflet-geokit:tool-commanded",
+        "export",
+        "hook:save",
+        ...(emitter === element ? ["tool:save"] : []),
+        "leaflet-geokit:tool-completed",
+      ]);
+      expect(mirrored).toEqual(toolEvents);
+    },
+  );
+
+  it("ignores the observer return value even when it equals the emitter", () => {
+    const target = new EventTarget();
+    const command = vi.fn();
+    target.addEventListener("leaflet-geokit:tool-command", command);
+    const { controller } = createController(() => target);
+    controller.setToolObservers({ toolEventEmitter: target });
+
+    expect(controller.activateTool("save")).toBe(true);
+    expect(command).toHaveBeenCalledOnce();
   });
 
   it("normalizes event commands without re-emitting the inbound command", () => {
