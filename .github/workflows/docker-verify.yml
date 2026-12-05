@@ -7,6 +7,8 @@ on:
       - "scripts/ci-entry.sh"
       - "scripts/publisher-entry.sh"
       - "tests/test_docker_verify.py"
+      - "tests/test_docker_publish.py"
+      - ".github/workflows/docker-publish.yml"
       - ".github/workflows/docker-verify.yml"
   workflow_dispatch:
 
@@ -14,6 +16,16 @@ permissions:
   contents: read
 
 jobs:
+  policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Run offline tooling-image policy tests
+        run: /usr/bin/python3 -B -m unittest discover -s tests -p 'test_docker*.py' -v
+
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -43,27 +55,8 @@ jobs:
         run: |
           scratch=$(mktemp -d)
           export DOCKER_CONFIG="$scratch"
+          printf '%s\n' '{"auths":{"unused.invalid":{}}}' > "$DOCKER_CONFIG/config.json"
           tag="localhost/geokit-verify-$IMAGE:${scratch##*/}"
           trap 'docker image rm "$tag" >/dev/null 2>&1 || :; rm -r -- "$scratch"' EXIT
 
-          inputs=("$FILE")
-          digest=''
-          if [[ -n "$ENTRY" ]]; then inputs+=("$ENTRY"); fi
-          for path in "${inputs[@]}" docker/verify-smoke.sh; do
-            [[ -f "$path" && $(realpath --relative-to=. -- "$path") == "$path" ]]
-          done
-          if [[ -n "$ENTRY" ]]; then digest=$(sha256sum "$ENTRY" | cut -d' ' -f1); fi
-          tar -cf - -- "${inputs[@]}" | docker build -f "$FILE" -t "$tag" -
-
-          run=(docker run -i --rm --pull=never --network none --read-only --cap-drop ALL
-               --security-opt no-new-privileges --pids-limit 64 --tmpfs /tmp:rw,nosuid,nodev,size=64m)
-          if [[ -n "$ENTRY" ]]; then
-            expected="[\"/usr/local/bin/${ENTRY##*/}\"]"
-            # Inspect the configured entry, but never launch the interactive publisher.
-            run+=(--user node --entrypoint /bin/sh "$tag")
-          else
-            expected='["docker-entrypoint.sh"]'
-            run+=("$tag" /bin/sh)
-          fi
-          [[ $(docker image inspect -f '{{json .Config.Entrypoint}}' "$tag") == "$expected" ]]
-          "${run[@]}" -eu -s -- "$IMAGE" "$digest" < docker/verify-smoke.sh
+          bash docker/build-smoke.sh "$IMAGE" "$FILE" "$ENTRY" "$tag"

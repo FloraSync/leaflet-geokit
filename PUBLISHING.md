@@ -83,6 +83,35 @@ import "@florasync/leaflet-geokit";
 
 ---
 
+## Release the Docker Hub tooling images (separate from npm)
+
+Nothing on PRs, pushes, or tag creation publishes an image. Only **Publish Docker tooling images** (`docker-publish.yml`) can request this release. It publishes `linux/amd64` CI, devcontainer and publisher images under the Git version tag only; it never creates repositories, tags Git, publishes npm, or updates `latest`.
+
+**One-time owner setup — leave unconfigured until the destination is approved:**
+
+1. Confirm **three dedicated public Docker Hub repositories** in one approved namespace and their role mapping. Pre-create them. In each repository's **Settings → Tag mutability**, enforce immutable tags with the all-tags rule `.*`. The workflow requires the public Hub API to report `immutable_tags_settings: {enabled: true, rules: [".*"]}`; if the UI's “All tags” setting doesn't report that rule, use the explicit `.*` rule. Existing version tags, private/missing repositories, mutable tags and inconclusive Hub responses block the entire push.
+2. In GitHub **Settings → Secrets and variables → Actions → Variables**, set `DOCKERHUB_CI_REPOSITORY`, `DOCKERHUB_DEVCONTAINER_REPOSITORY` and `DOCKERHUB_PUBLISHER_REPOSITORY` to those exact `namespace/repository` names (no host, tag or digest). Set `DOCKERHUB_USERNAME` to the non-secret Docker login identity (organization name for an organization access token). No dispatch input chooses a destination.
+3. Protect `main`, restrict creation/update/deletion of release `v*` Git tags to release maintainers, and require review of workflow and `docker/` changes. In **Settings → Environments → `dockerhub-release`**, set **Selected branches and tags** to exactly the branch `main` (no tags), require release-maintainer reviewers, **prevent self-review**, and disable administrator bypass. Only there, under **Environment secrets**, store the approved `GEOKIT_DOCKERHUB_RELEASE_TOKEN`. Use an expiring automation identity/token restricted to pull/push on those three repositories, no delete/admin rights. Do not put this secret at repository/organization scope, in `.env`, in inputs, or in chat.
+
+**Per release:**
+
+1. Wait for the successful **Release Candidate** `develop` push run including validation and promotion. Obtain its run ID and full lowercase SHA. The workflow checks that the existing Git `vMAJOR.MINOR.PATCH` tag resolves to that exact commit, that the version matches `package.json`, and that `main` still points to the commit. It does not create or move the Git tag, or verify Git tag immutability. Docker Hub enforces immutability of the published image tags.
+2. A repository **maintain/admin** user selects **Actions → Publish Docker tooling images → Run workflow → main**, supplies `version_tag`, `candidate_sha` and `candidate_run_id`, and leaves **publish** unchecked for a dry run. This validates the release and builds/smokes/saves all three images without Docker Hub credentials, a push, or a GitHub artifact upload. It does not validate remote Hub settings. For local rehearsal on a reviewed checkout with Python 3.11+, PyYAML and Docker: `GEOKIT_TEST_RELEASE=1 python3 -B tests/test_docker_publish.py -v` (GitHub metadata is a fixture; Docker build/smoke/archive/load is real).
+3. When authorized, start a **new dispatch** with the same release inputs and **publish** checked. Before approving the environment, a different reviewer checks that run's commit, three destinations, smokes and archive SHA-256 in the build summary. The publish job loads only the checksum-verified archive and rechecks the release and approval. For each destination it checks public repository metadata and the immutability rule on `hub.docker.com`, then requests an anonymous token from `auth.docker.io` scoped only to `repository:namespace/repository:pull`. Only a manifest `404` with the registry error `MANIFEST_UNKNOWN` from `registry-1.docker.io` proves the version tag is absent. All three destinations must pass before Docker login or the first push. The artifact expires in two days; a rerun is not an approval.
+4. Save the run URL and **all three** verified `docker.io/namespace/repository@sha256:…` references from the publish summary. Each is the digest of the raw public single-platform manifest (not the archive checksum or image config ID). From an anonymous Docker config, repeat for each returned digest:
+
+   ```bash
+   # Supply the exact digest reference and smoked config ID from the run summary.
+   set -eu
+   config=$(mktemp -d)
+   printf '%s\n' '{"auths":{"unused.invalid":{}}}' > "$config/config.json"
+   DOCKER_CONFIG="$config" docker pull --platform linux/amd64 "$digest_reference"
+   test "$(DOCKER_CONFIG="$config" docker image inspect --format '{{.Id}}' "$digest_reference")" = "$smoked_config_id"
+   rm -r -- "$config"
+   ```
+
+A three-repository push is not atomic. On a partial failure, stop; independently inspect existing version tags by digest, preserve receipts, and escalate for an approved recovery/version. Do **not** delete, overwrite, retry blindly or retag `latest`. Keep #20 open until the three public digests are verified.
+
 ## Optional: Publish via Docker sidecar
 
 Build the publisher image once:
