@@ -1,13 +1,19 @@
 """Release policy tests. No GitHub or registry credentials, requests, or writes."""
 import copy
+from contextlib import redirect_stderr, redirect_stdout
+import http.client
 import importlib.util
+import io
 import json
 import os
+import runpy
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import yaml
 
@@ -89,21 +95,6 @@ class Policy(unittest.TestCase):
                     data[key]['jobs'][0]['conclusion'] = 'skipped'
                 p.release(ENV, PACKAGE, SHA, data.__getitem__)
 
-    def test_destinations_require_exact_public_immutable_repository_and_absent_tag(self):
-        for role in p.ROLES:
-            repo = dict(namespace='fixture', name=role, is_private=False, repository_type='image',
-                        immutable_tags_settings={'enabled': True, 'rules': ['.*']})
-            p.check_destination(f'fixture/{role}', 'v1.2.3', Mock(side_effect=[(200, repo), (404, None)]))
-            for change in ({'namespace': 'other'}, {'is_private': True}, {'name': 'other'},
-                           {'immutable_tags_settings': {}}, {'immutable_tags_settings': {'enabled': True, 'rules': ['old.*']}}):
-                with self.subTest(role=role, change=change), self.assertRaises(ValueError):
-                    p.check_destination(f'fixture/{role}', 'v1.2.3', Mock(return_value=(200, {**repo, **change})))
-            for status in [200, 401, 403, 429, 500]:
-                with self.subTest(status=status), self.assertRaises(ValueError):
-                    p.check_destination(f'fixture/{role}', 'v1.2.3', Mock(side_effect=[(200, repo), (status, None)]))
-            with self.assertRaises(ValueError):
-                p.check_destination(f'fixture/{role}', 'v1.2.3', Mock(return_value=(404, None)))
-
     def test_environment_protection_and_actual_approval(self):
         rule = {'type': 'required_reviewers', 'prevent_self_review': True, 'reviewers': [{'type': 'Team'}]}
         policy = dict(custom_branch_policies=True, protected_branches=False)
@@ -148,10 +139,149 @@ class Policy(unittest.TestCase):
                 self.assertRegex(step['uses'], r'@[0-9a-f]{40}$')
         order = [s['name'] for s in publish['steps']]
         self.assertLess(order.index('Recheck release and all destinations'), order.index('Login to Docker Hub'))
+        self.assertLess(order.index('Login to Docker Hub'), order.index('Push version tags and verify publicly by digest'))
+        recheck = publish['steps'][order.index('Recheck release and all destinations')]['run']
+        self.assertIn('set -euo pipefail', recheck)
+        self.assertIn('python3 docker/release_policy.py approval\npython3 docker/release_policy.py hub', recheck)
         self.assertLess(order.index('Verify and load smoked images'), order.index('Login to Docker Hub'))
         login = publish['steps'][order.index('Login to Docker Hub')]
         self.assertIn('--password-stdin', login['run'])
         self.assertEqual(login['env'], {'HUB_TOKEN': '${{ secrets.GEOKIT_DOCKERHUB_RELEASE_TOKEN }}'})
+
+
+class HubPreflight(unittest.TestCase):
+    """Run the actual hub command against HTTP protocol fixtures, never real sockets."""
+    meta = dict(namespace='fixture', is_private=False, repository_type='image',
+                immutable_tags_settings={'enabled': True, 'rules': ['.*']})
+    missing = {'errors': [{'code': 'MANIFEST_UNKNOWN', 'message': 'manifest unknown'}]}
+
+    def probe(self, *, change=None, role='ci', error=None, env=ENV, legacy_status=401):
+        calls = []
+
+        def connect(host, timeout):
+            conn = Mock()
+
+            def response():
+                (method, target), kwargs = conn.request.call_args
+                self.assertEqual(method, 'GET')
+                headers = kwargs['headers']
+                path = urlsplit(target)
+                self.assertFalse(path.netloc or path.fragment)
+                if host == 'hub.docker.com' and '/tags/' in path.path:
+                    # The retired REST route is not evidence of anonymous tag absence.
+                    stage, name, status, body = 'hub-tag', path.path.split('/')[5], legacy_status, {}
+                elif host == 'hub.docker.com':
+                    name = path.path.split('/')[-1]
+                    self.assertEqual(target, f'/v2/namespaces/fixture/repositories/{name}')
+                    stage, status, body = 'meta', 200, {**self.meta, 'name': name}
+                elif host == 'auth.docker.io':
+                    name = calls[-1][1]
+                    self.assertEqual(path.path, '/token')
+                    self.assertEqual(parse_qs(path.query, strict_parsing=True, keep_blank_values=True),
+                                     {'scope': [f'repository:fixture/{name}:pull'], 'service': ['registry.docker.io']})
+                    stage, status, body = 'token', 200, {'token': f'fixture-bearer-{name}'}
+                elif host == 'registry-1.docker.io':
+                    name = calls[-1][1]
+                    self.assertEqual(target, f'/v2/fixture/{name}/manifests/v1.2.3')
+                    self.assertEqual(headers['Authorization'], f'Bearer fixture-bearer-{name}')
+                    self.assertEqual(set(v.strip() for v in headers['Accept'].split(',')), {
+                        'application/vnd.oci.image.index.v1+json', 'application/vnd.oci.image.manifest.v1+json',
+                        'application/vnd.docker.distribution.manifest.list.v2+json',
+                        'application/vnd.docker.distribution.manifest.v2+json'})
+                    stage, status, body = 'manifest', 404, self.missing
+                else:
+                    self.fail(f'unexpected host {host}')
+                if stage != 'manifest':
+                    self.assertEqual(headers, {'Accept': 'application/json'})
+                calls.append((stage, name))
+                extra = {}
+                if change and (stage, name) == (change[0], role):
+                    if isinstance(change[1], Exception):
+                        raise change[1]
+                    status, body, *overrides = change[1:]
+                    if overrides:
+                        extra = overrides[0]
+                payload = body if isinstance(body, bytes) else json.dumps(body).encode()
+                fields = {'Content-Type': 'application/json', 'Content-Length': str(len(payload)), **extra}
+                wire = f'HTTP/1.1 {status} fixture\r\n' + ''.join(f'{k}: {v}\r\n' for k, v in fields.items()) + '\r\n'
+                sock = Mock(); sock.makefile.return_value = io.BytesIO(wire.encode() + payload)
+                reply = http.client.HTTPResponse(sock); reply.begin()
+                return reply
+
+            conn.getresponse.side_effect = response
+            return conn
+
+        output = io.StringIO()
+        with patch('http.client.HTTPSConnection', side_effect=connect), patch.dict(os.environ, env, clear=True), \
+                patch.object(sys, 'argv', ['release_policy.py', 'hub']), redirect_stdout(output), redirect_stderr(output):
+            def run():
+                runpy.run_path(str(ROOT/'docker/release_policy.py'), run_name='__main__')
+            if error is None:
+                run()
+            else:
+                with self.assertRaisesRegex(ValueError, error) as exc:
+                    run()
+                self.assertNotIn('fixture-bearer', str(exc.exception))
+        self.assertNotIn('fixture-bearer', output.getvalue())
+        return calls
+
+    def test_only_registry_manifest_unknown_passes_all_three(self):
+        self.assertEqual(self.probe(), [(op, r) for r in p.ROLES for op in ('meta', 'token', 'manifest')])
+
+    def test_generic_404_on_last_destination_blocks_release(self):
+        calls = self.probe(change=('manifest', 404, {}), role='publisher', legacy_status=404, error='absence')
+        self.assertEqual(calls[-1], ('manifest', 'publisher'))
+
+    def test_uncertain_manifest_replies_stop_preflight(self):
+        for status, body, error in [
+                (200, {'schemaVersion': 2}, 'exists'), (401, self.missing, '401'), (403, self.missing, '403'),
+                (429, self.missing, '429'), (503, self.missing, '503'), (404, b'', 'absence'),
+                (404, b'<html>not found</html>', 'absence'), (404, [], 'absence'), (404, {'errors': []}, 'absence'),
+                (404, {'errors': [{'code': 'NAME_UNKNOWN', 'message': 'unknown repo'}]}, 'NAME_UNKNOWN'),
+                (404, {'errors': [{'code': 'DENIED', 'message': 'denied'}]}, 'absence'),
+                (404, {'errors': [*self.missing['errors'], {'code': 'NAME_UNKNOWN'}]}, 'absence'),
+                (404, {'errors': [{'code': 'MANIFEST_UNKNOWN'}]}, 'absence'),
+                (404, b'{"errors":[],"errors":[{"code":"MANIFEST_UNKNOWN","message":"x"}]}', 'absence')]:
+            with self.subTest(status=status, body=body):
+                calls = self.probe(change=('manifest', status, body), error=error)
+                self.assertEqual(calls[-1], ('manifest', 'ci'))
+
+    def test_no_redirects_or_transport_fallback_at_any_stage(self):
+        for stage in ('meta', 'token', 'manifest'):
+            for reply in [(307, self.missing, {'Location': 'https://other.invalid/elsewhere'}),
+                          (TimeoutError('fixture-bearer-must-not-leak'),)]:
+                with self.subTest(stage=stage, reply=reply):
+                    self.assertEqual(self.probe(change=(stage, *reply), error='.')[-1], (stage, 'ci'))
+
+    def test_malformed_or_denied_token_never_reaches_registry(self):
+        for status, body in [(401, {}), (429, {}), (503, {}), (200, {}), (200, b'not json'),
+                             (200, {'token': []}), (200, {'token': ''}), (200, {'token': 'x\r\ny'}),
+                             (200, {'token': 'x', 'access_token': 'different'})]:
+            with self.subTest(status=status, body=body):
+                self.assertEqual(self.probe(change=('token', status, body), error='.')[-1], ('token', 'ci'))
+
+    def test_require_complete_registry_json(self):
+        for headers in [{'Content-Type': 'text/html'}, {'Content-Length': '4000'}, {'Transfer-Encoding': 'gzip'},
+                        {'Content-Type': 'application/json\r\nContent-Type: text/html'}]:
+            with self.subTest(headers=headers):
+                self.probe(change=('manifest', 404, self.missing, headers), error='absence')
+
+    def test_repository_preconditions_before_token(self):
+        for change in [{'namespace': 'other'}, {'name': 'other'}, {'is_private': True}, {'repository_type': 'model'},
+                       {'immutable_tags_settings': {}}, {'immutable_tags_settings': {'enabled': True, 'rules': ['v.*']}}]:
+            with self.subTest(change=change):
+                body = {**self.meta, 'name': 'ci', **change}
+                self.assertEqual(self.probe(change=('meta', 200, body), error='.'), [('meta', 'ci')])
+        self.assertEqual(self.probe(change=('meta', 404, {}), error='.'), [('meta', 'ci')])
+        for key, bad in [('DOCKERHUB_PUBLISHER_REPOSITORY', 'fixture/publisher:pull,push'), ('VERSION_TAG', '../tag')]:
+            self.assertEqual(self.probe(env={**ENV, key: bad}, error='.'), [])
+
+    def test_only_validated_references_reach_token_service(self):
+        with patch.object(http.client, 'HTTPSConnection') as connect:
+            for repo, tag in [('fixture/ci:push', 'v1.2.3'), ('fixture/ci', 'v1.2.3?other')]:
+                with self.subTest(repo=repo, tag=tag), self.assertRaises(ValueError):
+                    p.check_manifest_absent(repo, tag)
+            connect.assert_not_called()
 
 
 class Rehearsal(unittest.TestCase):

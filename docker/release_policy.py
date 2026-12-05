@@ -1,4 +1,4 @@
-"""Fail-closed policy for a manual tooling-image release. No registry credentials."""
+"""Fail-closed policy for a manual tooling-image release. No registry login or push credentials."""
 import http.client
 import json
 import os
@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.parse import urlencode
 
 REPOSITORY = 'FloraSync/leaflet-geokit'
 ROLES = ('ci', 'devcontainer', 'publisher')
@@ -13,6 +14,10 @@ SHA = r'[a-f0-9]{40}'
 NUMBER = r'(?:0|[1-9][0-9]*)'
 VERSION = rf'v{NUMBER}\.{NUMBER}\.{NUMBER}'
 NAMESPACE = r'[a-z0-9]{2,30}'
+MANIFEST_TYPES = ', '.join((
+    'application/vnd.oci.image.manifest.v1+json', 'application/vnd.oci.image.index.v1+json',
+    'application/vnd.docker.distribution.manifest.v2+json', 'application/vnd.docker.distribution.manifest.list.v2+json',
+))
 
 
 def require(condition, message):
@@ -20,11 +25,19 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def require_hub_repo(repo):
+    require(len(repo) <= 255 and re.fullmatch(rf'{NAMESPACE}/[a-z0-9]+(?:[._-][a-z0-9]+)*', repo),
+            'expected a Docker Hub namespace/repository name (no host, tag or digest)')
+
+
+def require_version_tag(tag):
+    require(len(tag) <= 128 and re.fullmatch(VERSION, tag), 'invalid stable version tag')
+
+
 def destinations(env):
     repos = [env.get(f'DOCKERHUB_{role.upper()}_REPOSITORY', '') for role in ROLES]
     for repo in repos:
-        require(len(repo) <= 255 and re.fullmatch(rf'{NAMESPACE}/[a-z0-9]+(?:[._-][a-z0-9]+)*', repo),
-                'configure three Docker Hub namespace/repository names (no host, tag or digest)')
+        require_hub_repo(repo)
     namespaces = {repo.split('/')[0] for repo in repos}
     require(len(set(repos)) == len(ROLES) and len(namespaces) == 1 and 'library' not in namespaces,
             'use three distinct dedicated repositories in one non-official namespace')
@@ -40,7 +53,8 @@ def release(env, package, head, api):
     require(env['GITHUB_RUN_ATTEMPT'] == '1'
             and re.fullmatch(r'[a-zA-Z0-9-]{1,39}', actor), 'start a new maintainer dispatch')
     require(re.fullmatch(SHA, sha) and sha == env['GITHUB_SHA'] == head, 'expected full checked-out dispatch SHA')
-    require(re.fullmatch(VERSION, tag) and len(tag) <= 128 and package['version'] == tag[1:]
+    require_version_tag(tag)
+    require(package['version'] == tag[1:]
             and package['name'] == '@florasync/leaflet-geokit', 'expected exact stable package version tag')
     require(re.fullmatch(r'[1-9][0-9]{0,18}', run_id), 'invalid candidate run ID')
     require(env['WRITE_REQUESTED'] in ('true', 'false'), 'explicit boolean required')
@@ -97,28 +111,80 @@ def github(path):
     return json.loads(subprocess.check_output(['gh', 'api', '--hostname', 'github.com', f'repos/{REPOSITORY}/{path}']))
 
 
-def hub(path):
-    # Anonymous only, no redirects; only an actual tag 404 means absent.
-    conn = http.client.HTTPSConnection('hub.docker.com', timeout=20)
+def unique_fields(pairs):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs), 'duplicate JSON field')
+    return obj
+
+
+def invalid_constant(_):
+    raise ValueError('invalid JSON constant')
+
+
+def get_json(host, path, *, json_status=200, headers=None):
+    # Direct TLS GET only: no credentials from the environment, redirects or challenge URLs.
+    conn = http.client.HTTPSConnection(host, timeout=20)
     try:
-        conn.request('GET', '/v2/namespaces/' + path, headers={'Accept': 'application/json'})
+        conn.request('GET', path, headers=headers or {'Accept': 'application/json'})
         response = conn.getresponse()
-        return response.status, json.load(response) if response.status == 200 else None
+        if response.status != json_status:
+            return response.status, None
+        require(len(response.headers.get_all('Content-Type', [])) == 1
+                and response.headers.get_content_type() == 'application/json', 'expected JSON')
+        transfer = response.getheader('Transfer-Encoding')
+        require(transfer is None or transfer.lower() == 'chunked', 'unsupported transfer encoding')
+        length = response.getheader('Content-Length')
+        if length is not None:
+            require(re.fullmatch(r'[0-9]+', length) and int(length) <= 65536 and not response.chunked,
+                    'invalid JSON length')
+        raw = response.read(65537)
+        require(len(raw) <= 65536 and (length is None or len(raw) == int(length)), 'incomplete or oversized JSON')
+        obj = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_fields, parse_constant=invalid_constant)
+        require(isinstance(obj, dict), 'expected JSON object')
+        return response.status, obj
+    except (ValueError, RecursionError, OSError, http.client.HTTPException):
+        # No response body, header value or unsanitized exception in CI logs.
+        raise ValueError(f'{host}: failed request or malformed reply; tag absence cannot be verified') from None
     finally:
         conn.close()
 
 
-def check_destination(repo, tag, get):
+def check_manifest_absent(repo, tag):
+    # Bind the pull grant and the lookup to the same validated input, never to a Hub reply.
+    require_hub_repo(repo)
+    require_version_tag(tag)
+    query = urlencode({'service': 'registry.docker.io', 'scope': f'repository:{repo}:pull'})
+    status, auth = get_json('auth.docker.io', '/token?' + query)
+    require(status == 200, f'{repo}: anonymous pull token request returned HTTP {status}')
+    token = auth.get('token', auth.get('access_token'))
+    require(isinstance(token, str) and re.fullmatch(r'[a-zA-Z0-9._~+/-]+=*', token)
+            and auth.get('access_token', token) == token, f'{repo}: invalid anonymous pull token response')
+
+    status, result = get_json('registry-1.docker.io', f'/v2/{repo}/manifests/{tag}', json_status=404,
+                              headers={'Authorization': 'Bearer ' + token, 'Accept': MANIFEST_TYPES})
+    target = f'{repo}:{tag}'
+    require(status != 200, f'{target}: tag already exists')
+    require(status == 404, f'{target}: manifest returned HTTP {status}; absence cannot be verified')
+    errors = result.get('errors')
+    if isinstance(errors, list) and len(errors) == 1 and isinstance(errors[0], dict):
+        code, message = errors[0].get('code'), errors[0].get('message')
+        if code == 'MANIFEST_UNKNOWN' and isinstance(message, str) and message.strip():
+            return
+        if code == 'NAME_UNKNOWN':
+            raise ValueError(f'{target}: registry repository unknown (NAME_UNKNOWN)')
+    raise ValueError(f'{target}: inconclusive manifest 404; absence cannot be verified')
+
+
+def check_destination(repo, tag):
     namespace, name = repo.split('/')
-    path = f'{namespace}/repositories/{name}'
-    status, meta = get(path)
-    require(status == 200 and meta['namespace'] == namespace and meta['name'] == name
-            and meta['is_private'] is False and meta['repository_type'] == 'image',
+    status, meta = get_json('hub.docker.com', f'/v2/namespaces/{namespace}/repositories/{name}')
+    require(status == 200 and meta.get('namespace') == namespace and meta.get('name') == name
+            and meta.get('is_private') is False and meta.get('repository_type') == 'image',
             f'{repo}: exact public image repository must already exist')
-    settings = meta.get('immutable_tags_settings', {})
-    require(settings.get('enabled') is True and settings.get('rules') == ['.*'],
+    settings = meta.get('immutable_tags_settings')
+    require(isinstance(settings, dict) and settings.get('enabled') is True and settings.get('rules') == ['.*'],
             f'{repo}: Hub must enforce the all-tags immutable rule .*')
-    require(get(f'{path}/tags/{tag}')[0] == 404, f'{repo}:{tag}: tag exists or absence cannot be verified')
+    check_manifest_absent(repo, tag)
 
 
 if __name__ == '__main__':
@@ -131,8 +197,8 @@ if __name__ == '__main__':
         approved(github, os.environ['GITHUB_RUN_ID'], os.environ['GITHUB_ACTOR'])
     elif sys.argv[1:] == ['hub']:
         tag = os.environ['VERSION_TAG']
-        require(re.fullmatch(VERSION, tag) and len(tag) <= 128, 'invalid version tag')
+        require_version_tag(tag)
         for repo in destinations(os.environ).values():
-            check_destination(repo, tag, hub)
+            check_destination(repo, tag)
     else:
         sys.exit('expected release or hub')
