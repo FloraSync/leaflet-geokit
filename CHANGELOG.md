@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.11.1 - 2026-12-04
+
+- Require MapLibre GL JS 5.24.1 or later within v5 for the optional PMTiles renderer. If your app pins 5.24.0, upgrade it alongside GeoKit. Apps using only the core map do not need to install MapLibre.
+- Update the locked build and test dependencies to address the Vite, Vitest, happy-dom and source-map advisories. Browser CI and release checks now use the same supported Ubuntu image and fail on browser errors.
+
 ## 0.11.0 - 2026-10-11
 
 - Add the optional `@florasync/leaflet-geokit/pmtiles` entrypoint with a concrete MapLibre basemap adapter, explicit shared protocol lifecycle, required attribution, and safe renderer teardown and raster fallback.

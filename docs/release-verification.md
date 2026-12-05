@@ -30,12 +30,26 @@ explicit `.js` paths using the TypeScript AST. This avoids depending on whether
 the installed tsc-alias version adds extensions. Missing relative declaration
 targets fail the build rather than ship unresolved imports.
 
-For a release candidate, retain the full `npm run release:dry` (typecheck, coverage
-unit suite, build, pack dry-run) and complete Playwright release suite. Focused
-checks do not replace those gates. `.github/workflows/release-candidate.yml`
-validates an exact source SHA and creates an immutable tarball;
-`.github/workflows/npm-publish.yml` verifies approved bytes before publication.
-The packed-consumer smoke is also part of `release:dry`.
+For a release candidate, use the lockfile and run the full gates, not just the
+focused smoke above. Both GitHub browser jobs use Ubuntu 24.04: the locked
+Playwright 1.58.2 cannot install Chromium on Ubuntu 26.04. Update the runner and
+browser together, with the existing screenshot baselines and assertions intact.
+
+```sh
+npm ci
+npm audit --include=dev --audit-level=low
+npm run prettier:check && npm run lint
+npm run release:dry  # typecheck, unit coverage, build, pack dry-run, strict packed consumer
+npm run e2e:install
+npx playwright test --config playwright.release.config.ts
+node scripts/verify-pmtiles-bundle.mjs
+npm run test:e2e:pmtiles
+```
+
+[Release Candidate](https://github.com/FloraSync/leaflet-geokit/blob/main/.github/workflows/release-candidate.yml) packs the tested
+`dist/` without rebuilding it. A PR run verifies the merge candidate; it cannot
+publish. After merge, use the successful `develop` push run, its promoted SHA
+and its tarball SHA-256 for [manual publication](https://github.com/FloraSync/leaflet-geokit/blob/main/.github/workflows/npm-publish.yml).
 
 ## Browser evidence
 
