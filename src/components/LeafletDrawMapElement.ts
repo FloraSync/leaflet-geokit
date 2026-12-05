@@ -304,6 +304,7 @@ export class LeafletDrawMapElement
     // Initialize controller
     this._controller = new MapController({
       container: this._container,
+      lifecycleEventTarget: this,
       map: this._mapConfig(),
       controls: this._controlsFromAttributes(),
       readOnly: this._readOnly,

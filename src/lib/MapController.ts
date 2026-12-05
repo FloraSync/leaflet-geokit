@@ -121,6 +121,8 @@ export interface MapControllerOptions {
   toolHooks?: IntegratedToolHooks;
   /** Optional event emitter for integrated tool lifecycle/events. */
   toolEventEmitter?: IntegratedToolEventEmitter;
+  /** The host element already dispatches canonical lifecycle events here. */
+  lifecycleEventTarget?: EventTarget;
   /** Optional normalized marker icon override. */
   markerIconConfig?: NormalizedMarkerIconConfig | null;
   /** Optional draw/ruler toolbar button customization. */
@@ -246,6 +248,7 @@ export class MapController {
   private emitToolEvent(
     eventName: IntegratedToolEventName,
     detail: unknown,
+    notifiedTarget?: EventTarget,
   ): void {
     try {
       this.options.toolHooks?.[eventName]?.(detail);
@@ -262,7 +265,12 @@ export class MapController {
         return;
       }
 
-      if (typeof emitter.dispatchEvent === "function") {
+      // A lifecycle command already dispatched on this target is also an input.
+      // Mirroring it back would execute the same command a second time.
+      if (
+        emitter !== notifiedTarget &&
+        typeof emitter.dispatchEvent === "function"
+      ) {
         emitter.dispatchEvent(
           new CustomEvent(eventName, {
             detail,
@@ -410,7 +418,7 @@ export class MapController {
       );
     }
     this.options.callbacks?.onToolEvent?.(eventName, detail);
-    this.emitToolEvent(eventName, detail);
+    this.emitToolEvent(eventName, detail, this.options.lifecycleEventTarget);
     this.notifyToolCapabilities();
     return detail;
   }
